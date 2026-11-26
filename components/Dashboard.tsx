@@ -1,0 +1,355 @@
+'use client';
+
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { Settings } from '@/lib/settings';
+import type { Alert, Candidate, Quote, Tf } from '@/lib/types';
+import { CAP_LABEL, capTier } from '@/lib/capTier';
+import { CLOSE_MIN, OPEN_MIN, isWeekday, kstMinutes } from '@/lib/kst';
+import type { Fundamentals } from '@/lib/types';
+import AlertFeed from './AlertFeed';
+import { FundVerdict, type FundState } from './FundamentalsCard';
+import CandidateTable from './CandidateTable';
+import Chart from './Chart';
+import SettingsModal from './SettingsModal';
+import StockPanel from './StockPanel';
+import { num, pct } from './format';
+import { audioReady, playAlertSound, unlockAudio } from './sound';
+
+const SOUND_PREF = 'kospi-trader:sound';
+
+function sessionLabel(now: Date) {
+  if (!isWeekday(now)) return { text: 'Weekend', cls: 'closed' };
+  const m = kstMinutes(now);
+  if (m < OPEN_MIN) return { text: 'Pre-market', cls: 'pre' };
+  if (m <= CLOSE_MIN) return { text: 'Market open', cls: 'open' };
+  return { text: 'Closed', cls: 'closed' };
+}
+
+export default function Dashboard() {
+  const [alerts, setAlerts] = useState<Alert[]>([]);
+  const [candidates, setCandidates] = useState<Candidate[]>([]);
+  const [stats, setStats] = useState<{ scanned: number; confluence: number; as_of: string | null } | null>(null);
+  const [quotes, setQuotes] = useState<Record<string, Quote>>({});
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [selected, setSelected] = useState<string | null>(null);
+  const [tf, setTf] = useState<Tf>('10');
+  const [connected, setConnected] = useState(false);
+  const [soundOn, setSoundOn] = useState(false);
+  const [audioBlocked, setAudioBlocked] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
+  const [setupsTick, setSetupsTick] = useState(0);
+  // Starts null so the server render and first browser render match (no clock on the server).
+  const [now, setNow] = useState<Date | null>(null);
+  const soundRef = useRef(false);
+
+  const loadCandidates = useCallback(async () => {
+    const r = await fetch('/api/candidates').then((r) => r.json());
+    setCandidates(r.candidates ?? []);
+    setStats(r.stats ?? null);
+  }, []);
+
+  // initial load
+  useEffect(() => {
+    fetch('/api/alerts')
+      .then((r) => r.json())
+      .then((r) => setAlerts(r.alerts ?? []));
+    fetch('/api/settings')
+      .then((r) => r.json())
+      .then((s: Settings) => {
+        setSettings(s);
+        setTf(String(s.entryTimeframes?.[0] ?? 10) as Tf);
+      });
+    loadCandidates();
+  }, [loadCandidates]);
+
+  // live stream
+  useEffect(() => {
+    const es = new EventSource('/api/stream');
+    es.addEventListener('hello', () => setConnected(true));
+    es.onerror = () => setConnected(false);
+    es.addEventListener('alert', (e) => {
+      const a = JSON.parse((e as MessageEvent).data) as Alert;
+      setAlerts((prev) => (prev.some((x) => x.id === a.id) ? prev : [a, ...prev]));
+      if (soundRef.current) playAlertSound(a.kind);
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted' && document.hidden) {
+        const tier = capTier(a.market_cap, a.price);
+        const tags = [tier ? CAP_LABEL[tier] : null, a.tier ? `T${a.tier}` : null].filter(Boolean).join(' ');
+        const n = new Notification(`${a.kind.toUpperCase()} · ${tags ? `[${tags}] ` : ''}${a.name} (${a.code})`, {
+          body: a.message,
+          tag: `alert-${a.id}`,
+        });
+        n.onclick = () => {
+          window.focus();
+          setSelected(a.code);
+        };
+      }
+    });
+    es.addEventListener('quotes', (e) => {
+      const rows = JSON.parse((e as MessageEvent).data) as Quote[];
+      setQuotes((prev) => {
+        const next = { ...prev };
+        for (const r of rows) next[r.code] = r;
+        return next;
+      });
+    });
+    es.addEventListener('setups', () => {
+      loadCandidates();
+      setSetupsTick((t) => t + 1);
+    });
+    return () => es.close();
+  }, [loadCandidates]);
+
+  // clock
+  useEffect(() => {
+    setNow(new Date());
+    const t = setInterval(() => setNow(new Date()), 1000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Alerts are ON by default (unless you turned them off). Browsers still block audio until the
+  // first click/keypress on the page, so we unlock on the first interaction anywhere.
+  useEffect(() => {
+    let pref = 'on';
+    try {
+      pref = localStorage.getItem(SOUND_PREF) ?? 'on';
+    } catch {}
+    if (pref !== 'on') return;
+    soundRef.current = true;
+    setSoundOn(true);
+    unlockAudio(); // works straight away if the browser allows it
+    const check = setTimeout(() => setAudioBlocked(!audioReady()), 500);
+    const onFirst = () => {
+      unlockAudio();
+      setAudioBlocked(false);
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        Notification.requestPermission().catch(() => {});
+      }
+    };
+    window.addEventListener('pointerdown', onFirst, { once: true });
+    window.addEventListener('keydown', onFirst, { once: true });
+    return () => {
+      clearTimeout(check);
+      window.removeEventListener('pointerdown', onFirst);
+      window.removeEventListener('keydown', onFirst);
+    };
+  }, []);
+
+  const toggleSound = async () => {
+    const next = !soundOn;
+    if (next) {
+      unlockAudio();
+      setAudioBlocked(false);
+      playAlertSound('watch');
+      if (typeof Notification !== 'undefined' && Notification.permission === 'default') {
+        await Notification.requestPermission().catch(() => {});
+      }
+    }
+    soundRef.current = next;
+    setSoundOn(next);
+    try {
+      localStorage.setItem(SOUND_PREF, next ? 'on' : 'off');
+    } catch {}
+  };
+
+  // default selection
+  useEffect(() => {
+    if (selected) return;
+    const first = alerts[0]?.code ?? candidates[0]?.code;
+    if (first) setSelected(first);
+  }, [alerts, candidates, selected]);
+
+  // Fundamentals for the open stock (shared by the chart header and the fundamentals card)
+  const [fund, setFund] = useState<Fundamentals | null>(null);
+  const [fundState, setFundState] = useState<FundState>('loading');
+  const fundReq = useRef(0);
+  const loadFund = useCallback(async (code: string, refresh = false) => {
+    const id = ++fundReq.current;
+    setFundState('loading');
+    try {
+      const r = await fetch(`/api/fundamentals?code=${code}${refresh ? '&refresh=1' : ''}`).then((r) => r.json());
+      if (id !== fundReq.current) return; // a newer stock was selected meanwhile
+      if (r && !r.error) {
+        setFund(r);
+        setFundState('ok');
+      } else setFundState('error');
+    } catch {
+      if (id === fundReq.current) setFundState('error');
+    }
+  }, []);
+  useEffect(() => {
+    if (!selected) return;
+    setFund(null);
+    loadFund(selected);
+  }, [selected, loadFund]);
+
+  // tell the worker which stock is open so it streams quotes for it
+  useEffect(() => {
+    if (!selected) return;
+    fetch('/api/focus', { method: 'POST', body: JSON.stringify({ code: selected }) }).catch(() => {});
+  }, [selected]);
+
+  const openAlert = (a: Alert) => {
+    setSelected(a.code);
+    setTf(a.tf === 'D' ? 'D' : (a.tf as Tf));
+    if (!a.read) markRead([a.id]);
+  };
+
+  const markRead = async (ids: number[] | 'all') => {
+    setAlerts((prev) => prev.map((a) => (ids === 'all' || ids.includes(a.id) ? { ...a, read: true } : a)));
+    await fetch('/api/alerts', {
+      method: 'PATCH',
+      body: JSON.stringify(ids === 'all' ? { all: true } : { ids }),
+    });
+  };
+
+  const clearRead = async () => {
+    setAlerts((prev) => prev.filter((a) => !a.read));
+    await fetch('/api/alerts', { method: 'DELETE' });
+  };
+
+  const toggleWatch = async (code: string, on: boolean) => {
+    if (on) await fetch('/api/watchlist', { method: 'POST', body: JSON.stringify({ code }) });
+    else await fetch(`/api/watchlist?code=${code}`, { method: 'DELETE' });
+    loadCandidates();
+    setSetupsTick((t) => t + 1);
+  };
+
+  /** Quick settings change from the D+W filter bar (saved, so the worker's alerts follow it). */
+  const updateSettings = async (patch: Partial<Settings>) => {
+    setSettings((prev) => (prev ? { ...prev, ...patch } : prev));
+    const saved = await fetch('/api/settings', { method: 'PUT', body: JSON.stringify(patch) }).then((r) => r.json());
+    setSettings(saved);
+    loadCandidates();
+  };
+
+  const unread = alerts.filter((a) => !a.read).length;
+  useEffect(() => {
+    document.title = unread ? `(${unread}) KOSPI Trader` : 'KOSPI Trader';
+  }, [unread]);
+
+  const kospi = quotes['KOSPI'];
+  const session = now ? sessionLabel(now) : { text: '', cls: 'closed' };
+  const primaryTf = String(settings?.entryTimeframes?.[0] ?? 10);
+  const tfs: Tf[] = useMemo(() => {
+    const intr = (settings?.entryTimeframes ?? [10]).map(String) as Tf[];
+    return [...new Set<Tf>(['5', '10', ...intr])].sort((a, b) => Number(a) - Number(b)).concat(['D', 'W']);
+  }, [settings]);
+
+  const selQuote = selected ? quotes[selected] : undefined;
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          KOSPI<span>Trader</span>
+        </div>
+        {kospi && (
+          <div className="index">
+            <span className="muted">KOSPI</span>
+            <strong>{num(kospi.price, 2)}</strong>
+            <span className={kospi.change_pct >= 0 ? 'up' : 'down'}>{pct(kospi.change_pct)}</span>
+          </div>
+        )}
+        {now && (
+          <div className={`session ${session.cls}`}>
+            <span className="dot" />
+            {session.text}
+            <span className="muted">{now.toLocaleTimeString('en-GB', { timeZone: 'Asia/Seoul' })} KST</span>
+          </div>
+        )}
+        <div className="spacer" />
+        <div className={`conn ${connected ? 'ok' : 'bad'}`} title={connected ? 'Live' : 'Reconnecting…'}>
+          <span className="dot" />
+          {connected ? 'Live' : 'Offline'}
+        </div>
+        {soundOn && audioBlocked && <span className="warn small">Click anywhere to unmute alerts</span>}
+        <button className={`btn ${soundOn ? 'btn-on' : 'btn-cta'}`} onClick={toggleSound}>
+          {soundOn ? '🔔 Alerts on' : '🔕 Alerts muted'}
+        </button>
+        <button className="btn" onClick={() => setShowSettings(true)}>
+          Settings
+        </button>
+      </header>
+
+      <main className="grid">
+        <AlertFeed
+          alerts={alerts}
+          selected={selected}
+          onOpen={openAlert}
+          onMarkAll={() => markRead('all')}
+          onClearRead={clearRead}
+        />
+
+        <section className="center">
+          {selected ? (
+            <>
+              <div className="card chart-card">
+                <div className="chart-head">
+                  <div className="tf-tabs">
+                    {tfs.map((t) => (
+                      <button key={t} className={t === tf ? 'active' : ''} onClick={() => setTf(t)}>
+                        {t === 'D' ? 'Daily' : t === 'W' ? 'Weekly' : `${t}m`}
+                      </button>
+                    ))}
+                  </div>
+                  <FundVerdict f={fund} />
+                  <div className="spacer" />
+                  <div className="legend">
+                    <span className="l9">EMA 9</span>
+                    <span className="l20">EMA 20</span>
+                    <span className="l50">EMA 50</span>
+                  </div>
+                </div>
+                <Chart code={selected} tf={tf} livePrice={selQuote?.price ?? null} quote={selQuote} />
+              </div>
+              {settings && (
+                <StockPanel
+                  code={selected}
+                  settings={settings}
+                  quote={selQuote}
+                  refreshKey={setupsTick}
+                  onToggleWatch={toggleWatch}
+                  fund={fund}
+                  fundState={fundState}
+                  onRefreshFund={() => selected && loadFund(selected, true)}
+                />
+              )}
+            </>
+          ) : (
+            <div className="card empty">
+              <h2>Waiting for the first scan…</h2>
+              <p className="muted">
+                The worker is downloading daily history for the whole market. The first run takes a few minutes;
+                after that it only fetches what's new.
+              </p>
+            </div>
+          )}
+        </section>
+
+        <CandidateTable
+          settings={settings}
+          onFilterChange={updateSettings}
+          candidates={candidates}
+          quotes={quotes}
+          stats={stats}
+          primaryTf={primaryTf}
+          selected={selected}
+          onSelect={setSelected}
+          onToggleWatch={toggleWatch}
+        />
+      </main>
+
+      {showSettings && settings && (
+        <SettingsModal
+          settings={settings}
+          onClose={() => setShowSettings(false)}
+          onSaved={(s) => {
+            setSettings(s);
+            setShowSettings(false);
+            loadCandidates();
+          }}
+        />
+      )}
+    </div>
+  );
+}
