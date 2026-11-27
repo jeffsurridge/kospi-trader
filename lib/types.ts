@@ -139,3 +139,25 @@ export type Fundamentals = {
   dividend_yield: number | null;
   sector: string | null;
 };
+
+export type Position = {
+  id: number;
+  code: string;
+  opened_at: string;
+  entry: number;
+  shares: number;
+  stop: number | null;
+  /** stop when opened: defines 1R even after the stop is trailed */
+  initial_stop: number | null;
+  target: number | null;
+  note: string | null;
+  closed_at: string | null;
+  exit_price: number | null;
+  name: string;
+  market_cap: number | null;
+  tier: number | null;
+  score: number | null;
+  /** last stored quote */
+  price: number | null;
+  change_pct: number | null;
+};

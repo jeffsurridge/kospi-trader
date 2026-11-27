@@ -2,11 +2,13 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { Settings } from '@/lib/settings';
+import { sectorLabel } from '@/lib/sectorEn';
 import { sizePosition } from '@/lib/sizing';
 import { isMarketHours } from '@/lib/kst';
-import type { Fundamentals, Quote, StockDetail } from '@/lib/types';
+import type { Fundamentals, Position, Quote, StockDetail } from '@/lib/types';
 import CapBadge from './CapBadge';
 import FundamentalsCard, { type FundState } from './FundamentalsCard';
+import PositionCard from './PositionCard';
 import { STATE_LABEL, compactKrw, krw, num, pct, usd } from './format';
 
 type Book = { asks: { price: number; qty: number }[]; bids: { price: number; qty: number }[] };
@@ -20,6 +22,8 @@ export default function StockPanel(props: {
   fund: Fundamentals | null;
   fundState: FundState;
   onRefreshFund: () => void;
+  positions: Position[];
+  onPositionsChange: () => void;
 }) {
   const { code, settings: s } = props;
   const [d, setD] = useState<StockDetail | null>(null);
@@ -27,8 +31,11 @@ export default function StockPanel(props: {
   const [atrTf, setAtrTf] = useState<string>(tfs[0] ?? '10');
   const [atrVal, setAtrVal] = useState<number | null>(null);
   const [entryInput, setEntryInput] = useState('');
+  const [sharesInput, setSharesInput] = useState('');
   const [book, setBook] = useState<Book | null>(null);
   const [fx, setFx] = useState<number | null>(null);
+  const [opening, setOpening] = useState(false);
+  const [openErr, setOpenErr] = useState<string | null>(null);
 
   // USD/KRW for the dollar equivalents (server caches 5 min)
   useEffect(() => {
@@ -56,7 +63,10 @@ export default function StockPanel(props: {
     };
   }, [code, props.refreshKey]);
 
-  useEffect(() => setEntryInput(''), [code]);
+  useEffect(() => {
+    setEntryInput('');
+    setSharesInput('');
+  }, [code]);
 
   // ATR of the chosen timeframe for the stop
   useEffect(() => {
@@ -92,13 +102,51 @@ export default function StockPanel(props: {
 
   const live = props.quote?.price ?? d?.price ?? d?.daily?.close ?? null;
   const entry = entryInput ? Number(entryInput.replace(/,/g, '')) : live;
-  const sizing = useMemo(
+  const calc = useMemo(
     () =>
       entry && atrVal
         ? sizePosition({ entry, atr: atrVal, equityKrw: s.equityKrw, riskPct: s.riskPct, atrMult: s.atrMult })
         : null,
     [entry, atrVal, s.equityKrw, s.riskPct, s.atrMult],
   );
+  // Your own share count overrides the 1%-risk size; risk / value / reward follow it.
+  const sharesOverride = sharesInput ? Math.floor(Number(sharesInput.replace(/,/g, ''))) : null;
+  const sizing = useMemo(() => {
+    if (!calc || !sharesOverride || !(sharesOverride > 0)) return calc;
+    const n = sharesOverride;
+    return {
+      ...calc,
+      shares: n,
+      riskKrw: n * calc.stopDist,
+      positionKrw: n * calc.entry,
+      rewardKrw: n * (calc.target - calc.entry),
+      capped: false,
+    };
+  }, [calc, sharesOverride]);
+  const riskPctActual = sizing && s.equityKrw ? (sizing.riskKrw / s.equityKrw) * 100 : null;
+
+  const openPosition = async () => {
+    if (!sizing) return;
+    if (!confirm(`Log a position: ${num(sizing.shares)} shares at ${num(sizing.entry)}, SL ${num(sizing.stop)}, TP ${num(sizing.target)}?`)) return;
+    setOpening(true);
+    setOpenErr(null);
+    try {
+      const r = await fetch('/api/positions', {
+        method: 'POST',
+        body: JSON.stringify({ code, entry: sizing.entry, shares: sizing.shares, stop: sizing.stop, target: sizing.target }),
+      }).then((r) => r.json());
+      if (r.error) setOpenErr(r.error);
+      else {
+        setEntryInput('');
+        setSharesInput('');
+        props.onPositionsChange();
+      }
+    } catch {
+      setOpenErr('Failed to save');
+    } finally {
+      setOpening(false);
+    }
+  };
 
   const daily = d?.daily;
   const chg = props.quote?.change_pct ?? d?.change_pct ?? null;
@@ -106,6 +154,10 @@ export default function StockPanel(props: {
 
   return (
     <div className="panel-grid">
+      {props.positions.map((p) => (
+        <PositionCard key={p.id} p={p} live={live} onChange={props.onPositionsChange} />
+      ))}
+
       <div className="card">
         <div className="stock-head">
           <div>
@@ -116,6 +168,7 @@ export default function StockPanel(props: {
             <div className="muted small">
               <CapBadge cap={d?.market_cap} price={live} /> {d?.market}
               {d?.market_cap ? ` · cap ${compactKrw(d.market_cap)}` : ''}
+              {props.fund?.sector ? ` · ${sectorLabel(props.fund.sector)}` : ''}
             </div>
           </div>
           <div className="r">
@@ -168,6 +221,21 @@ export default function StockPanel(props: {
           )}
         </div>
         <div className="form-row">
+          <label>Shares</label>
+          <input
+            className="mono"
+            inputMode="numeric"
+            placeholder={calc ? `${num(calc.shares)} (${s.riskPct}%)` : ''}
+            value={sharesInput}
+            onChange={(e) => setSharesInput(e.target.value)}
+          />
+          {sharesInput && (
+            <button className="link nowrap-btn" onClick={() => setSharesInput('')}>
+              use {s.riskPct}%
+            </button>
+          )}
+        </div>
+        <div className="form-row">
           <label>Stop basis</label>
           <div className="seg">
             {[...tfs, 'D'].map((t) => (
@@ -187,20 +255,36 @@ export default function StockPanel(props: {
           <dt>Risk / share</dt>
           <dd className="mono">{num(sizing?.stopDist)}</dd>
           <dt className="big">Shares</dt>
-          <dd className="mono big">{num(sizing?.shares)}</dd>
+          <dd className="mono big">
+            {sharesOverride ? <span className="muted small manual-tag">manual</span> : null}
+            {num(sizing?.shares)}
+          </dd>
           <dt>Position value</dt>
           <dd className="mono">
             {krw(sizing?.positionKrw)} {inUsd(sizing?.positionKrw)}
           </dd>
           <dt>Risk</dt>
           <dd className="mono">
-            {krw(sizing?.riskKrw)} {inUsd(sizing?.riskKrw)} <span className="muted">/ {krw(sizing?.targetRiskKrw)}</span>
+            {krw(sizing?.riskKrw)} {inUsd(sizing?.riskKrw)}{' '}
+            <span className={sharesOverride && sizing && sizing.riskKrw > sizing.targetRiskKrw ? 'down' : 'muted'}>
+              {sharesOverride && riskPctActual != null ? `${riskPctActual.toFixed(2)}% of account` : `/ ${krw(sizing?.targetRiskKrw)}`}
+            </span>
           </dd>
           <dt>Reward at target</dt>
           <dd className="mono up">
             {krw(sizing?.rewardKrw)} {inUsd(sizing?.rewardKrw)}
           </dd>
         </dl>
+        <div className="row-actions">
+          <button className="btn small btn-cta nowrap-btn" disabled={!sizing?.shares || opening} onClick={openPosition}>
+            {props.positions.length ? '+ Add another position' : 'Open position'}
+          </button>
+          <span className="muted small">Logs these numbers; edit them after if your fill differs.</span>
+        </div>
+        {openErr && <p className="warn small">{openErr}</p>}
+        {sharesOverride && sizing && sizing.positionKrw > s.equityKrw && (
+          <p className="warn small">Position value is more than your whole account ({krw(s.equityKrw)}).</p>
+        )}
         {sizing?.capped && <p className="warn small">Capped by account size: the stop is tight enough that 1% risk would need more than your whole account.</p>}
         <p className="muted small">
           Account {krw(s.equityKrw)}

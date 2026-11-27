@@ -421,6 +421,11 @@ a {
 .l50::before {
   background: #b07cff;
 }
+.l200::before {
+  background: none;
+  border-top: 2px dotted #e5e7eb;
+  height: 0;
+}
 .chart-box {
   position: relative;
   height: 440px;
@@ -619,7 +624,8 @@ a {
   display: flex;
   align-items: center;
 }
-.search-row:hover {
+.search-row:hover,
+.search-row.active {
   background: #1d2430;
 }
 .search-pick {
@@ -805,6 +811,12 @@ a {
   font-weight: 700;
   padding: 2px 8px;
   border-radius: 5px;
+}
+.chart-ticker {
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
 }
 .fund-risk {
   margin: 10px 0 4px;
@@ -1033,3 +1045,92 @@ a {
 }
 
 .usd { color: var(--muted, #8b949e); font-size: 0.85em; margin-left: 4px; }
+
+/* ---------------------------------------------------------------- positions */
+.tabs button {
+  padding: 4px 6px;
+  white-space: nowrap;
+}
+.state.hit-stop {
+  background: rgba(239, 68, 68, 0.15);
+  color: var(--down);
+}
+.state.hit-target {
+  background: rgba(34, 197, 94, 0.15);
+  color: var(--up);
+}
+.table .group-row td {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  padding-top: 14px;
+  cursor: default;
+}
+.table tr.closed .name {
+  color: var(--muted);
+}
+.pos-card {
+  grid-column: 1 / -1;
+  border-color: rgba(245, 185, 66, 0.35);
+}
+.pos-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.pos-head h4 {
+  margin: 0;
+}
+.pos-body {
+  display: grid;
+  grid-template-columns: minmax(170px, auto) 1fr auto;
+  gap: 18px;
+  align-items: end;
+  margin-top: 10px;
+}
+.pos-pnl .big {
+  font-size: 20px;
+  font-weight: 700;
+}
+.pos-fields {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px 10px;
+}
+.pos-fields label,
+.pos-actions label {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 12px;
+}
+.pos-fields input {
+  width: 100%;
+}
+.pos-actions {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  white-space: nowrap;
+}
+.pos-actions input {
+  width: 100px;
+}
+@media (max-width: 1400px) {
+  .pos-body {
+    grid-template-columns: 1fr;
+    align-items: start;
+  }
+}
+
+.nowrap-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.manual-tag {
+  font-weight: 400;
+  margin-right: 6px;
+}

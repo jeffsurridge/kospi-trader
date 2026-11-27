@@ -270,6 +270,8 @@ async function quoteCycle(s: Settings) {
   const codes = new Set(await getCandidateCodes(s));
   const focus = await getState('focus');
   if (focus) codes.add(focus);
+  // open positions always get live prices (for P&L and stop/target checks)
+  for (const r of await q<{ code: string }>(`select distinct code from positions where closed_at is null`)) codes.add(r.code);
   const rows = await fetchQuotes([...codes]);
   rows.push(await fetchIndex('KOSPI'));
   if (s.markets.includes('KOSDAQ')) rows.push(await fetchIndex('KOSDAQ'));
@@ -410,6 +412,7 @@ async function listen() {
         await refreshFundamentals(m.payload).catch((e) => log(`fundamentals ${m.payload} failed: ${errMsg(e)}`));
         await notify('setups');
       }
+      if (m.channel === 'positions') await quoteCycle(s);
       if (m.channel === 'rescan') {
         await refreshUniverse(s);
         await dailyScan(s, { silent: true });
@@ -419,7 +422,7 @@ async function listen() {
     }
   });
   await client.connect();
-  await client.query('LISTEN watchlist; LISTEN rescan;');
+  await client.query('LISTEN watchlist; LISTEN rescan; LISTEN positions;');
 }
 
 async function main() {

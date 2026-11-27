@@ -5,7 +5,7 @@ import type { Settings } from '@/lib/settings';
 import type { Alert, Candidate, Quote, Tf } from '@/lib/types';
 import { CAP_LABEL, capTier } from '@/lib/capTier';
 import { CLOSE_MIN, OPEN_MIN, isWeekday, kstMinutes } from '@/lib/kst';
-import type { Fundamentals } from '@/lib/types';
+import type { Fundamentals, Position } from '@/lib/types';
 import AlertFeed from './AlertFeed';
 import { FundVerdict, type FundState } from './FundamentalsCard';
 import CandidateTable from './CandidateTable';
@@ -42,6 +42,12 @@ export default function Dashboard() {
   const [now, setNow] = useState<Date | null>(null);
   const soundRef = useRef(false);
 
+  const [positions, setPositions] = useState<{ open: Position[]; closed: Position[] }>({ open: [], closed: [] });
+  const loadPositions = useCallback(async () => {
+    const r = await fetch('/api/positions').then((r) => r.json());
+    setPositions({ open: r.open ?? [], closed: r.closed ?? [] });
+  }, []);
+
   const loadCandidates = useCallback(async () => {
     const r = await fetch('/api/candidates').then((r) => r.json());
     setCandidates(r.candidates ?? []);
@@ -60,7 +66,8 @@ export default function Dashboard() {
         setTf(String(s.entryTimeframes?.[0] ?? 10) as Tf);
       });
     loadCandidates();
-  }, [loadCandidates]);
+    loadPositions();
+  }, [loadCandidates, loadPositions]);
 
   // live stream
   useEffect(() => {
@@ -236,6 +243,7 @@ export default function Dashboard() {
   }, [settings]);
 
   const selQuote = selected ? quotes[selected] : undefined;
+  const selPositions = useMemo(() => positions.open.filter((p) => p.code === selected), [positions.open, selected]);
 
   return (
     <div className="app">
@@ -292,15 +300,23 @@ export default function Dashboard() {
                       </button>
                     ))}
                   </div>
+                  <span className="chart-ticker">{selected}</span>
                   <FundVerdict f={fund} />
                   <div className="spacer" />
                   <div className="legend">
                     <span className="l9">EMA 9</span>
                     <span className="l20">EMA 20</span>
                     <span className="l50">EMA 50</span>
+                    <span className="l200">SMA 200</span>
                   </div>
                 </div>
-                <Chart code={selected} tf={tf} livePrice={selQuote?.price ?? null} quote={selQuote} />
+                <Chart
+                  code={selected}
+                  tf={tf}
+                  livePrice={selQuote?.price ?? null}
+                  quote={selQuote}
+                  positions={selPositions}
+                />
               </div>
               {settings && (
                 <StockPanel
@@ -312,6 +328,8 @@ export default function Dashboard() {
                   fund={fund}
                   fundState={fundState}
                   onRefreshFund={() => selected && loadFund(selected, true)}
+                  positions={selPositions}
+                  onPositionsChange={loadPositions}
                 />
               )}
             </>
@@ -336,6 +354,7 @@ export default function Dashboard() {
           selected={selected}
           onSelect={setSelected}
           onToggleWatch={toggleWatch}
+          positions={positions}
         />
       </main>
 

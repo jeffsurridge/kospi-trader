@@ -18,6 +18,18 @@ export function ema(values: number[], period: number): (number | null)[] {
   return out;
 }
 
+/** Simple moving average (null until `period` values are available). */
+export function sma(values: number[], period: number): (number | null)[] {
+  const out: (number | null)[] = new Array(values.length).fill(null);
+  let sum = 0;
+  for (let i = 0; i < values.length; i++) {
+    sum += values[i];
+    if (i >= period) sum -= values[i - period];
+    if (i >= period - 1) out[i] = sum / period;
+  }
+  return out;
+}
+
 /** Wilder's ATR (same smoothing as TradingView / IBKR). */
 export function atr(bars: HLC[], period = 14): (number | null)[] {
   const out: (number | null)[] = new Array(bars.length).fill(null);

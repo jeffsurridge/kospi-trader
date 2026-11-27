@@ -42,3 +42,9 @@ export const KIND_LABEL: Record<string, string> = {
   watch: 'WATCH',
   swing: 'SWING',
 };
+
+/** "+₩1.2M" / "−₩350,000" for P&L (compact above a million). */
+export const signedKrw = (n: number | null | undefined) => {
+  if (n == null || !Number.isFinite(n)) return '—';
+  return `${n >= 0 ? '+' : '−'}${compactKrw(Math.abs(n))}`;
+};
