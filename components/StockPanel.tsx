@@ -8,6 +8,7 @@ import { isMarketHours } from '@/lib/kst';
 import type { Fundamentals, Position, Quote, StockDetail } from '@/lib/types';
 import CapBadge from './CapBadge';
 import FundamentalsCard, { type FundState } from './FundamentalsCard';
+import NewsCard from './NewsCard';
 import PositionCard from './PositionCard';
 import { STATE_LABEL, compactKrw, krw, num, pct, usd } from './format';
 
@@ -318,6 +319,7 @@ export default function StockPanel(props: {
       </div>
 
       <FundamentalsCard f={props.fund} state={props.fundState} onRefresh={props.onRefreshFund} />
+      <NewsCard code={code} />
     </div>
   );
 }
