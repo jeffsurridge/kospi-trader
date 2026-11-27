@@ -130,3 +130,20 @@ create table if not exists worker_state (
   key   text primary key,
   value text
 );
+
+-- Positions you've opened (logged by hand). Drawn on the chart as entry / stop / target zones.
+create table if not exists positions (
+  id         bigserial primary key,
+  code       text not null,
+  opened_at  timestamptz not null default now(),
+  entry      float8 not null,
+  shares     integer not null,
+  stop       float8,
+  target     float8,
+  note       text,
+  closed_at  timestamptz,
+  exit_price float8
+);
+create index if not exists positions_open_idx on positions (code) where closed_at is null;
+-- Stop when the trade was opened: 1R stays fixed even after you trail the stop.
+alter table positions add column if not exists initial_stop float8;

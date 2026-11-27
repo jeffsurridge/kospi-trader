@@ -1,6 +1,7 @@
 'use client';
 
 import type { Fundamentals } from '@/lib/types';
+import { sectorLabel } from '@/lib/sectorEn';
 import { num } from './format';
 
 export const TIER_VERDICT: Record<number, string> = {
@@ -32,7 +33,7 @@ export default function FundamentalsCard(props: { f: Fundamentals | null; state:
         <div className="spacer" />
         {f && (
           <span className="muted small">
-            {f.sector ? `${f.sector} · ` : ''}P/E {num(f.per, 1)} · P/B {num(f.pbr, 2)} · Div {num(f.dividend_yield, 2)}%
+            {f.sector ? `${sectorLabel(f.sector)} · ` : ''}P/E {num(f.per, 1)} · P/B {num(f.pbr, 2)} · Div {num(f.dividend_yield, 2)}%
           </span>
         )}
         <button className="link" onClick={props.onRefresh} disabled={state === 'loading'}>

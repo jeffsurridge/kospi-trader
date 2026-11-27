@@ -1,4 +1,4 @@
-import { aggregateMinutes, atr, ema, toWeekly } from '@/lib/indicators';
+import { aggregateMinutes, atr, ema, sma, toWeekly } from '@/lib/indicators';
 import { chartTime } from '@/lib/kst';
 import { isCode } from '@/lib/queries';
 import { getSettings } from '@/lib/settings';
@@ -26,7 +26,8 @@ export async function GET(req: Request) {
       const n = Number(tf);
       if (![1, 3, 5, 10, 15, 30, 60].includes(n)) return Response.json({ error: 'bad tf' }, { status: 400 });
       await syncMinutes(code, { maxAgeMs: 60_000 });
-      bars = aggregateMinutes(await loadMinutes(code), n).map((b) => ({
+      // 45 days of stored minutes, so the 200 SMA has history as it builds up
+      bars = aggregateMinutes(await loadMinutes(code, 45), n).map((b) => ({
         time: chartTime(b.ts),
         o: b.o,
         h: b.h,
@@ -48,6 +49,7 @@ export async function GET(req: Request) {
     ema9: line(ema(closes, 9)),
     ema20: line(ema(closes, 20)),
     ema50: line(ema(closes, 50)),
+    sma200: line(sma(closes, 200)),
     atr: atr(bars, s.atrPeriod).at(-1) ?? null,
   });
 }

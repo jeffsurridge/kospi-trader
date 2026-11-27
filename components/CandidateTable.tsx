@@ -1,14 +1,15 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import type { Candidate, Quote } from '@/lib/types';
+import type { Candidate, Position, Quote } from '@/lib/types';
+import { positionStats } from '@/lib/positions';
 import type { CapTier } from '@/lib/capTier';
 import type { Settings } from '@/lib/settings';
 import CapBadge from './CapBadge';
 import TierBadge from './TierBadge';
-import { compactKrw, num, pct } from './format';
+import { compactKrw, krw, num, pct, signedKrw } from './format';
 
-type Tab = 'setups' | 'watch' | 'all';
+type Tab = 'setups' | 'watch' | 'pos' | 'all';
 type Market = 'ALL' | 'KOSPI' | 'KOSDAQ';
 type Sort = 'value' | 'gain' | 'loss' | 'cap' | 'fund' | 'name';
 
@@ -51,10 +52,17 @@ export default function CandidateTable(props: {
   selected: string | null;
   onSelect: (code: string) => void;
   onToggleWatch: (code: string, on: boolean) => void;
+  positions: { open: Position[]; closed: Position[] };
 }) {
   const [tab, setTab] = useState<Tab>('setups');
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<{ code: string; name: string; market: string }[]>([]);
+  const [active, setActive] = useState(0);
+  useEffect(() => setActive(0), [results]);
+  const pick = (code: string) => {
+    props.onSelect(code);
+    setQuery('');
+  };
 
   // "All stocks" tab
   const [market, setMarket] = useState<Market>('ALL');
@@ -120,6 +128,16 @@ export default function CandidateTable(props: {
     const next = caps.includes(k) ? caps.filter((x) => x !== k) : [...caps, k];
     if (next.length) props.onFilterChange({ setupCaps: next });
   };
+  const posRows = useMemo(() => {
+    const live = (p: Position) => props.quotes[p.code]?.price ?? p.price;
+    return {
+      open: props.positions.open.map((p) => ({ p, s: positionStats(p, live(p)) })),
+      closed: props.positions.closed.map((p) => ({ p, s: positionStats(p) })),
+    };
+  }, [props.positions, props.quotes]);
+  const openPnl = posRows.open.reduce((a, r) => a + (r.s.pnlKrw ?? 0), 0);
+  const openRisk = posRows.open.reduce((a, r) => a + Math.max(0, r.s.riskKrw ?? 0), 0);
+
   const nWatch = props.candidates.filter((c) => c.watch).length;
   const watched = (code: string) => props.candidates.some((c) => c.code === code && c.watch);
 
@@ -151,18 +169,26 @@ export default function CandidateTable(props: {
           placeholder="Search name or code (e.g. 005930)"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setQuery('');
+            if (!results.length) return;
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              pick(results[Math.min(active, results.length - 1)].code);
+            } else if (e.key === 'ArrowDown') {
+              e.preventDefault();
+              setActive((i) => (i + 1) % results.length);
+            } else if (e.key === 'ArrowUp') {
+              e.preventDefault();
+              setActive((i) => (i - 1 + results.length) % results.length);
+            }
+          }}
         />
         {results.length > 0 && (
           <div className="search-results">
-            {results.map((r) => (
-              <div key={r.code} className="search-row">
-                <button
-                  className="search-pick"
-                  onClick={() => {
-                    props.onSelect(r.code);
-                    setQuery('');
-                  }}
-                >
+            {results.map((r, i) => (
+              <div key={r.code} className={`search-row ${i === active ? 'active' : ''}`} onMouseEnter={() => setActive(i)}>
+                <button className="search-pick" onClick={() => pick(r.code)}>
                   <span>{r.name}</span>
                   <span className="muted">
                     {r.code} · {r.market}
@@ -181,6 +207,9 @@ export default function CandidateTable(props: {
         </button>
         <button className={tab === 'watch' ? 'active' : ''} onClick={() => setTab('watch')}>
           Watchlist <span className="muted">{nWatch}</span>
+        </button>
+        <button className={tab === 'pos' ? 'active' : ''} onClick={() => setTab('pos')}>
+          Positions <span className="muted">{props.positions.open.length}</span>
         </button>
         <button className={tab === 'all' ? 'active' : ''} onClick={() => setTab('all')}>
           All stocks
@@ -256,8 +285,12 @@ export default function CandidateTable(props: {
               <th />
               <th>Stock</th>
               <th className="r">Price</th>
-              <th className="r">Chg</th>
-              {tab === 'all' ? (
+              <th className="r">{tab === 'pos' ? 'P&L' : 'Chg'}</th>
+              {tab === 'pos' ? (
+                <th className="r" title="Profit / loss in multiples of the initial risk (entry to the stop you opened with)">
+                  R
+                </th>
+              ) : tab === 'all' ? (
                 <th className="r" title="Traded value today">
                   Value
                 </th>
@@ -269,7 +302,51 @@ export default function CandidateTable(props: {
             </tr>
           </thead>
           <tbody>
-            {tab !== 'all' &&
+            {tab === 'pos' &&
+              posRows.open.map(({ p, s }) => (
+                <tr key={p.id} className={props.selected === p.code ? 'sel' : ''} onClick={() => props.onSelect(p.code)}>
+                  <td>{star(p.code, watched(p.code))}</td>
+                  <td>
+                    <div className="name">
+                      <CapBadge cap={p.market_cap} price={s.mark} />
+                      <TierBadge tier={p.tier} score={p.score} />
+                      {p.name}
+                    </div>
+                    <div className="muted small nowrap" title={`SL ${num(p.stop)} · TP ${num(p.target)}`}>
+                      {num(p.shares)} @ {num(p.entry)}
+                    </div>
+                  </td>
+                  <td className="r mono">{num(s.mark)}</td>
+                  <td className={`r mono ${(s.pnlPct ?? 0) >= 0 ? 'up' : 'down'}`}>{pct(s.pnlPct, 1)}</td>
+                  <td className="r">
+                    <div className={`mono ${(s.r ?? 0) >= 0 ? 'up' : 'down'}`}>{s.r == null ? '—' : `${s.r >= 0 ? '+' : ''}${s.r.toFixed(2)}R`}</div>
+                    {s.hit && <span className={`state mini hit-${s.hit}`}>{s.hit === 'stop' ? 'Stop hit' : 'Target hit'}</span>}
+                  </td>
+                </tr>
+              ))}
+
+            {tab === 'pos' && posRows.closed.length > 0 && (
+              <tr className="group-row">
+                <td colSpan={5}>Closed</td>
+              </tr>
+            )}
+            {tab === 'pos' &&
+              posRows.closed.map(({ p, s }) => (
+                <tr key={p.id} className={`closed ${props.selected === p.code ? 'sel' : ''}`} onClick={() => props.onSelect(p.code)}>
+                  <td />
+                  <td>
+                    <div className="name">{p.name}</div>
+                    <div className="muted small nowrap">
+                      {num(p.shares)} @ {num(p.entry)} → {num(p.exit_price)}
+                    </div>
+                  </td>
+                  <td className={`r mono ${(s.pnlKrw ?? 0) >= 0 ? 'up' : 'down'}`}>{signedKrw(s.pnlKrw)}</td>
+                  <td className={`r mono ${(s.pnlPct ?? 0) >= 0 ? 'up' : 'down'}`}>{pct(s.pnlPct, 1)}</td>
+                  <td className={`r mono ${(s.r ?? 0) >= 0 ? 'up' : 'down'}`}>{s.r == null ? '—' : `${s.r >= 0 ? '+' : ''}${s.r.toFixed(2)}R`}</td>
+                </tr>
+              ))}
+
+            {(tab === 'setups' || tab === 'watch') &&
               rows.map(({ c, price, chg, state, dist }) => (
                 <tr key={c.code} className={props.selected === c.code ? 'sel' : ''} onClick={() => props.onSelect(c.code)}>
                   <td>{star(c.code, c.watch)}</td>
@@ -327,7 +404,13 @@ export default function CandidateTable(props: {
             Show more ({num(universe.total - universe.rows.length)} left)
           </button>
         )}
-        {tab !== 'all' && rows.length === 0 && (
+        {tab === 'pos' && posRows.open.length === 0 && (
+          <p className="muted empty-note">
+            No open positions. Open a stock and press “Open position” in the Position size card to log one; its entry,
+            stop and target are then drawn on the chart.
+          </p>
+        )}
+        {(tab === 'setups' || tab === 'watch') && rows.length === 0 && (
           <p className="muted empty-note">
             {tab === 'watch'
               ? 'Star a stock (search above, or from All stocks) to always scan it, even without daily/weekly confluence.'
@@ -339,7 +422,9 @@ export default function CandidateTable(props: {
       </div>
 
       <div className="foot muted small">
-        {tab === 'all'
+        {tab === 'pos'
+          ? `${posRows.open.length} open · P&L ${signedKrw(openPnl)} · at risk ${krw(openRisk)}`
+          : tab === 'all'
           ? `${num(universe.total)} listed stocks${market === 'ALL' ? '' : ` on ${market}`}`
           : props.stats &&
             `${num(props.stats.scanned)} scanned · ${num(props.stats.confluence)} with D+W confluence${

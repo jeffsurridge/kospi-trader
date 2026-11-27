@@ -56,10 +56,14 @@ export async function syncMinutes(code: string, opts: { maxAgeMs?: number } = {}
   await upsertMinute(code, await fetchMinuteBars(code, from, now + 60_000));
 }
 
-export async function loadMinutes(code: string): Promise<MBar[]> {
+/**
+ * Stored minute bars for the last `days` days. Naver only serves ~6 trading days of minutes, but we
+ * keep everything we've fetched, so the history grows the longer a stock is tracked.
+ */
+export async function loadMinutes(code: string, days = 8): Promise<MBar[]> {
   const rows = await q<{ ts: Date; o: number; h: number; l: number; c: number; v: number }>(
-    `select ts, o, h, l, c, v from minute_bars where code = $1 and ts > now() - interval '8 days' order by ts`,
-    [code],
+    `select ts, o, h, l, c, v from minute_bars where code = $1 and ts > now() - make_interval(days => $2) order by ts`,
+    [code, days],
   );
   return rows.map((r) => ({ ...r, ts: r.ts.getTime() }));
 }
