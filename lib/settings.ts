@@ -1,0 +1,58 @@
+export type Settings = {
+  /** Account size in KRW (you convert from USD yourself). */
+  equityKrw: number;
+  /** % of equity risked per trade. */
+  riskPct: number;
+  /** Stop = entry - atrMult x ATR(atrPeriod) of the timeframe. */
+  atrMult: number;
+  atrPeriod: number;
+  /** Entry chart timeframes in minutes to scan (5 and/or 10). */
+  entryTimeframes: number[];
+  /** Consecutive closes above the 9 EMA before a stock is "armed" (watch ping). */
+  aboveBars: number;
+  /** How close (%) the low must come to the 9 EMA to count as a pullback; also the invalidation buffer. */
+  pullbackTolPct: number;
+  /** Liquidity filter: 20-day average daily traded value (KRW). */
+  minAvgValueKrw: number;
+  minPrice: number;
+  markets: ('KOSPI' | 'KOSDAQ')[];
+  /** Also require 9 > 20 > 50 EMA on the daily. */
+  requireEmaStack: boolean;
+  /** D+W setup filter (also decides which setups can alert). Fundamentals tier or better: 3 = all. */
+  setupMaxTier: 1 | 2 | 3;
+  /** D+W setup filter: allowed cap labels. */
+  setupCaps: ('large' | 'mid' | 'small' | 'dog')[];
+};
+
+export const DEFAULT_SETTINGS: Settings = {
+  equityKrw: 100_000_000,
+  riskPct: 1,
+  atrMult: 2,
+  atrPeriod: 14,
+  entryTimeframes: [10],
+  aboveBars: 2,
+  pullbackTolPct: 0.15,
+  minAvgValueKrw: 3_000_000_000,
+  minPrice: 1000,
+  markets: ['KOSPI'],
+  requireEmaStack: false,
+  setupMaxTier: 3,
+  setupCaps: ['large', 'mid', 'small', 'dog'],
+};
+
+export async function getSettings(): Promise<Settings> {
+  const { q } = await import('./db');
+  const rows = await q<{ value: Partial<Settings> }>(`select value from settings where key = 'app'`);
+  return { ...DEFAULT_SETTINGS, ...(rows[0]?.value ?? {}) };
+}
+
+export async function saveSettings(s: Partial<Settings>) {
+  const { q } = await import('./db');
+  const merged = { ...(await getSettings()), ...s };
+  await q(
+    `insert into settings (key, value) values ('app', $1)
+     on conflict (key) do update set value = excluded.value`,
+    [JSON.stringify(merged)],
+  );
+  return merged;
+}
