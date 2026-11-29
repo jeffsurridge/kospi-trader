@@ -16,6 +16,7 @@ import { num, pct } from './format';
 import { audioReady, playAlertSound, unlockAudio } from './sound';
 
 const SOUND_PREF = 'kospi-trader:sound';
+const TF_PREF = 'kospi-trader:tf';
 
 function sessionLabel(now: Date) {
   if (!isWeekday(now)) return { text: 'Weekend', cls: 'closed' };
@@ -63,7 +64,11 @@ export default function Dashboard() {
       .then((r) => r.json())
       .then((s: Settings) => {
         setSettings(s);
-        setTf(String(s.entryTimeframes?.[0] ?? 10) as Tf);
+        let saved: string | null = null;
+        try {
+          saved = localStorage.getItem(TF_PREF);
+        } catch {}
+        setTf((saved ?? String(s.entryTimeframes?.[0] ?? 10)) as Tf);
       });
     loadCandidates();
     loadPositions();
@@ -195,9 +200,30 @@ export default function Dashboard() {
     fetch('/api/focus', { method: 'POST', body: JSON.stringify({ code: selected }) }).catch(() => {});
   }, [selected]);
 
+  // Watchlist state of the open stock (for the star by the timeframe tabs)
+  const [selWatch, setSelWatch] = useState(false);
+  useEffect(() => {
+    if (!selected) return;
+    let off = false;
+    fetch(`/api/setup?code=${selected}`)
+      .then((r) => r.json())
+      .then((r) => !off && setSelWatch(!!r?.watch))
+      .catch(() => {});
+    return () => {
+      off = true;
+    };
+  }, [selected, setupsTick]);
+
+  // The chosen timeframe sticks when you switch stocks (and across reloads).
+  const chooseTf = (t: Tf) => {
+    setTf(t);
+    try {
+      localStorage.setItem(TF_PREF, t);
+    } catch {}
+  };
+
   const openAlert = (a: Alert) => {
     setSelected(a.code);
-    setTf(a.tf === 'D' ? 'D' : (a.tf as Tf));
     if (!a.read) markRead([a.id]);
   };
 
@@ -215,6 +241,7 @@ export default function Dashboard() {
   };
 
   const toggleWatch = async (code: string, on: boolean) => {
+    if (code === selected) setSelWatch(on);
     if (on) await fetch('/api/watchlist', { method: 'POST', body: JSON.stringify({ code }) });
     else await fetch(`/api/watchlist?code=${code}`, { method: 'DELETE' });
     loadCandidates();
@@ -295,11 +322,18 @@ export default function Dashboard() {
                 <div className="chart-head">
                   <div className="tf-tabs">
                     {tfs.map((t) => (
-                      <button key={t} className={t === tf ? 'active' : ''} onClick={() => setTf(t)}>
+                      <button key={t} className={t === tf ? 'active' : ''} onClick={() => chooseTf(t)}>
                         {t === 'D' ? 'Daily' : t === 'W' ? 'Weekly' : `${t}m`}
                       </button>
                     ))}
                   </div>
+                  <button
+                    className={`chart-star ${selWatch ? 'on' : ''}`}
+                    title={selWatch ? 'Remove from watchlist' : 'Add to watchlist'}
+                    onClick={() => toggleWatch(selected, !selWatch)}
+                  >
+                    {selWatch ? '★' : '☆'}
+                  </button>
                   <span className="chart-ticker">{selected}</span>
                   <FundVerdict f={fund} />
                   <div className="spacer" />

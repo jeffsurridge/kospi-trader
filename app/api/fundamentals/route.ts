@@ -6,7 +6,7 @@ export const dynamic = 'force-dynamic';
 
 const select = (code: string) =>
   q(
-    `select f.code, f.score, f.tier, f.metrics, f.biggest_risk, f.summary, f.updated_at,
+    `select f.code, f.score, f.tier, f.pending_tier, f.metrics, f.biggest_risk, f.summary, f.updated_at,
             f.raw->'per' as per, f.raw->'pbr' as pbr, f.raw->'dividendYield' as dividend_yield,
             i.name as sector
      from fundamentals f

@@ -430,6 +430,23 @@ a {
   position: relative;
   height: 440px;
 }
+/* O/H/L/C readout over the chart's top-left corner */
+.chart-ohlc {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  max-width: calc(100% - 90px);
+  font-size: 12px;
+  pointer-events: none;
+}
+.chart-ohlc b {
+  font-weight: 500;
+  color: var(--muted);
+}
 .chart {
   position: absolute;
   inset: 0;
@@ -812,6 +829,19 @@ a {
   padding: 2px 8px;
   border-radius: 5px;
 }
+.chart-star {
+  color: var(--muted);
+  font-size: 18px;
+  line-height: 1;
+  padding: 2px 4px;
+  margin-left: -4px;
+}
+.chart-star:hover {
+  color: var(--text);
+}
+.chart-star.on {
+  color: var(--accent);
+}
 .chart-ticker {
   font-size: 13px;
   font-weight: 700;
@@ -861,6 +891,65 @@ a {
 }
 .fund-summary {
   margin: 10px 0 0;
+}
+.news {
+  grid-column: 1 / -1;
+}
+.news-verdict {
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 5px;
+}
+.news-verdict.positive {
+  color: #4ade80;
+  background: rgba(74, 222, 128, 0.14);
+}
+.news-verdict.negative {
+  color: #f87171;
+  background: rgba(239, 68, 68, 0.14);
+}
+.news-verdict.neutral {
+  color: var(--muted);
+  background: var(--card-2);
+}
+.news-summary {
+  margin: 10px 0 6px;
+  font-size: 13px;
+  line-height: 1.45;
+}
+.news-list {
+  list-style: none;
+  margin: 6px 0 4px;
+  padding: 0;
+}
+.news-list li {
+  display: grid;
+  grid-template-columns: 20px 1fr auto;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 12.5px;
+  padding: 3px 0;
+  border-top: 1px solid var(--line);
+}
+.news-list li.faded {
+  opacity: 0.6;
+}
+.news-list a {
+  color: var(--text);
+  text-decoration: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.news-list a:hover {
+  text-decoration: underline;
+}
+.news-dot {
+  font-size: 10px;
+}
+.nowrap {
+  white-space: nowrap;
 }
 .mk {
   font-size: 10px;

@@ -34,6 +34,11 @@ create table if not exists fundamentals (
   updated_at   timestamptz not null default now()
 );
 
+-- Tier changes wait for a second day (see settleTier in lib/fundStore.ts).
+alter table fundamentals add column if not exists pending_tier integer;
+alter table fundamentals add column if not exists pending_since date;
+alter table fundamentals add column if not exists score_version integer;
+
 -- Daily snapshot of the consensus EPS, to see whether analysts revise up or down.
 create table if not exists consensus_history (
   code text not null,

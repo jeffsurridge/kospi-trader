@@ -82,6 +82,72 @@ export async function fetchFcf(corpCode: string, nowYear: number): Promise<FcfYe
   return [];
 }
 
+export type YtdPair = { now: number; prev: number };
+/** Year-to-date figures from the latest periodic report vs the same months a year earlier. */
+export type Ytd = {
+  /** e.g. "2026 9M" or "FY2025" */
+  label: string;
+  /** period end as YYYYMM (assumes a December year-end) */
+  end: string;
+  months: 3 | 6 | 9 | 12;
+  revenue: YtdPair | null;
+  eps: YtdPair | null;
+  netIncome: YtdPair | null;
+};
+
+// Newest first: Q3, half-year, Q1 of this year, then last year's annual report and Q3.
+const REPORTS = [
+  { off: 0, code: '11014', months: 9 },
+  { off: 0, code: '11012', months: 6 },
+  { off: 0, code: '11013', months: 3 },
+  { off: 1, code: '11011', months: 12 },
+  { off: 1, code: '11014', months: 9 },
+] as const;
+
+/**
+ * Revenue / EPS / net income for the latest report's year-to-date vs the same period last year.
+ * Smoother than a single quarter: one-off items in one quarter get averaged with the others.
+ */
+export async function fetchYtd(corpCode: string, nowYear: number): Promise<Ytd | null> {
+  const key = dartKey();
+  if (!key) return null;
+  for (const r of REPORTS) {
+    const year = nowYear - r.off;
+    for (const fs of ['CFS', 'OFS']) {
+      const d = await getJson(
+        `${BASE}/fnlttSinglAcntAll.json?crtfc_key=${key}&corp_code=${corpCode}&bsns_year=${year}&reprt_code=${r.code}&fs_div=${fs}`,
+      );
+      if (d.status !== '000' || !d.list?.length) continue;
+      // Some companies put the whole income statement in the comprehensive income statement.
+      const is = d.list.filter((x: any) => x.sj_div === 'IS');
+      const rows = is.length ? is : d.list.filter((x: any) => x.sj_div === 'CIS');
+      const find = (ids: string[], names: RegExp) =>
+        rows.find((x: any) => ids.includes(x.account_id)) ??
+        rows.find((x: any) => names.test(String(x.account_nm).replace(/\s/g, '')));
+      const annual = r.months === 12;
+      const pair = (row: any): YtdPair | null => {
+        if (!row) return null;
+        const now = amt(annual ? row.thstrm_amount : row.thstrm_add_amount || row.thstrm_amount);
+        const prev = amt(annual ? row.frmtrm_amount : row.frmtrm_add_amount || row.frmtrm_q_amount);
+        return now == null || prev == null ? null : { now, prev };
+      };
+      const out: Ytd = {
+        label: annual ? `FY${year}` : `${year} ${r.months}M`,
+        end: `${year}${String(r.months).padStart(2, '0')}`,
+        months: r.months,
+        revenue: pair(find(['ifrs-full_Revenue'], /^(매출액|수익\(매출액\)|영업수익|매출)$/)),
+        eps: pair(find(['ifrs-full_BasicEarningsLossPerShare'], /^기본주당(순)?(이익|손익)/)),
+        netIncome: pair(
+          find(['ifrs-full_ProfitLossAttributableToOwnersOfParent'], /^지배기업(의)?소유주(지분|에게귀속되는)/) ??
+            find(['ifrs-full_ProfitLoss'], /^(당기|반기|분기)순이익/),
+        ),
+      };
+      if (out.revenue || out.eps || out.netIncome) return out;
+    }
+  }
+  return null;
+}
+
 /** Buyback (자기주식 취득) decisions filed in the last 12 months. */
 export async function fetchBuybacks(corpCode: string, fromYmd: string, toYmd: string) {
   const key = dartKey();
