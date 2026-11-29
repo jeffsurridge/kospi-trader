@@ -430,6 +430,23 @@ a {
   position: relative;
   height: 440px;
 }
+/* O/H/L/C readout over the chart's top-left corner */
+.chart-ohlc {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  z-index: 3;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  max-width: calc(100% - 90px);
+  font-size: 12px;
+  pointer-events: none;
+}
+.chart-ohlc b {
+  font-weight: 500;
+  color: var(--muted);
+}
 .chart {
   position: absolute;
   inset: 0;

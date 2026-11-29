@@ -1,7 +1,7 @@
 // Fetches fundamentals inputs (Naver + OpenDART), scores them and stores the result.
-import { dartKey, fetchBuybacks, fetchCorpCodes, fetchFcf } from './dart';
+import { dartKey, fetchBuybacks, fetchCorpCodes, fetchFcf, fetchYtd } from './dart';
 import { q } from './db';
-import { evaluateFundamentals, THRESHOLDS } from './fundamentals';
+import { evaluateFundamentals, FLOW_DAYS, SCORE_VERSION, THRESHOLDS } from './fundamentals';
 import { addDays, compact, kstDate } from './kst';
 import {
   fetchFinance,
@@ -78,7 +78,7 @@ export async function refreshFundamentals(code: string) {
     fetchFinance(code, 'annual'),
     fetchFinance(code, 'quarter'),
     fetchIntegration(code),
-    fetchInvestorTrend(code, 20),
+    fetchInvestorTrend(code, FLOW_DAYS),
     priceStats(code, stock?.market ?? null),
   ]);
 
@@ -99,13 +99,15 @@ export async function refreshFundamentals(code: string) {
   let dart = prev?.dart ?? null;
   const stale = !prev?.dart_at || Date.now() - new Date(prev.dart_at).getTime() > DART_TTL_DAYS * 86_400_000;
   let dartAt: Date | null = prev?.dart_at ?? null;
-  if (dartKey() && st?.corp_code && stale) {
+  if (dartKey() && st?.corp_code && (stale || !('ytd' in (prev?.dart ?? {})))) {
     const today = kstDate();
-    const [fcf, buyback] = await Promise.all([
-      fetchFcf(st.corp_code, Number(today.slice(0, 4))).catch(() => null),
+    const year = Number(today.slice(0, 4));
+    const [fcf, buyback, ytd] = await Promise.all([
+      fetchFcf(st.corp_code, year).catch(() => null),
       fetchBuybacks(st.corp_code, compact(addDays(today, -365)), compact(today)).catch(() => null),
+      fetchYtd(st.corp_code, year).catch(() => null),
     ]);
-    dart = { fcf, buyback };
+    dart = { fcf, buyback, ytd };
     dartAt = new Date();
   }
 
@@ -135,7 +137,8 @@ export async function refreshFundamentals(code: string) {
 /** Re-score from stored inputs (no network), e.g. after sector stats change. */
 export async function rescore(code: string) {
   const [row] = await q(
-    `select f.raw, f.dart, st.industry_code, i.name as sector_name,
+    `select f.raw, f.dart, f.tier, f.pending_tier, to_char(f.pending_since, 'YYYY-MM-DD') as pending_since,
+            f.score_version, st.industry_code, i.name as sector_name,
             ss.ret63 as s_ret, ss.members as s_members, ss.market_ret63 as m_ret
      from fundamentals f
      join stocks st on st.code = f.code
@@ -166,6 +169,7 @@ export async function rescore(code: string) {
     ret63: raw.ret63,
     fcf: row.dart?.fcf ?? null,
     buyback: row.dart?.buyback ?? null,
+    ytd: row.dart?.ytd ?? null,
     sector:
       row.s_ret != null && row.m_ret != null ? { ret63: row.s_ret, members: row.s_members, marketRet63: row.m_ret } : null,
     sectorName: row.sector_name,
@@ -174,11 +178,33 @@ export async function rescore(code: string) {
     dartEnabled: !!dartKey(),
   });
 
+  const t = settleTier(row, result.tier, today);
   await q(
-    `update fundamentals set score = $2, tier = $3, metrics = $4, biggest_risk = $5 where code = $1`,
-    [code, result.score, result.tier, JSON.stringify(result.metrics), result.biggestRisk],
+    `update fundamentals set score = $2, tier = $3, metrics = $4, biggest_risk = $5,
+       pending_tier = $6, pending_since = $7, score_version = $8 where code = $1`,
+    [code, result.score, t.tier, JSON.stringify(result.metrics), result.biggestRisk, t.pendingTier, t.pendingSince, SCORE_VERSION],
   );
-  return result;
+  return { ...result, tier: t.tier, pendingTier: t.pendingTier };
+}
+
+/**
+ * A tier only changes once the new tier has been scored on two different days, so one noisy
+ * day (a flow swing, a sector wobble) can't make a setup appear and vanish. The first score,
+ * and the first score after the scoring rules change (SCORE_VERSION), apply immediately.
+ */
+function settleTier(
+  row: { tier: number | null; pending_tier: number | null; pending_since: string | null; score_version: number | null },
+  raw: number,
+  today: string,
+): { tier: number; pendingTier: number | null; pendingSince: string | null } {
+  if (row.tier == null || row.score_version !== SCORE_VERSION || raw === row.tier) {
+    return { tier: raw, pendingTier: null, pendingSince: null };
+  }
+  if (row.pending_tier === raw && row.pending_since) {
+    if (row.pending_since < today) return { tier: raw, pendingTier: null, pendingSince: null };
+    return { tier: row.tier, pendingTier: raw, pendingSince: row.pending_since };
+  }
+  return { tier: row.tier, pendingTier: raw, pendingSince: today };
 }
 
 /**

@@ -124,12 +124,16 @@ export type FundMetric = {
   verdict: string;
   pass: boolean;
   na?: boolean;
+  /** shown for context, not counted in the score */
+  context?: boolean;
 };
 
 export type Fundamentals = {
   code: string;
   score: number | null;
   tier: number | null;
+  /** a different tier scored today; it applies if it's scored again on a later day */
+  pending_tier: number | null;
   metrics: FundMetric[];
   biggest_risk: string | null;
   summary: string | null;
