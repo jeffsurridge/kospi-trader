@@ -59,6 +59,49 @@ function futureTimes(last: string | number, tf: string, n: number): (string | nu
 const UP = '#22c55e';
 const DOWN = '#ef4444';
 
+type Ohlc = { open: number; high: number; low: number; close: number };
+
+const won = (n: number) => n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+const fmtVol = (n: number) =>
+  n >= 1e9 ? `${(n / 1e9).toFixed(2)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : `${n}`;
+
+/** Writes the O/H/L/C readout straight into the DOM (it changes on every mouse move). */
+function renderOhlc(box: HTMLDivElement | null, bar: Ohlc | null, prevClose: number | null, volume: number | null) {
+  if (!box) return;
+  if (!bar) {
+    box.replaceChildren();
+    return;
+  }
+  const cls = bar.close >= bar.open ? 'up' : 'down';
+  const parts: [string, string, string?][] = [
+    ['O', won(bar.open), cls],
+    ['H', won(bar.high), cls],
+    ['L', won(bar.low), cls],
+    ['C', won(bar.close), cls],
+  ];
+  if (prevClose) {
+    const ch = bar.close - prevClose;
+    const pct = (ch / prevClose) * 100;
+    parts.push(['', `${ch >= 0 ? '+' : ''}${won(ch)} (${pct >= 0 ? '+' : ''}${pct.toFixed(2)}%)`, ch >= 0 ? 'up' : 'down']);
+  }
+  if (volume != null) parts.push(['Vol', fmtVol(volume)]);
+  box.replaceChildren(
+    ...parts.map(([k, v, c]) => {
+      const s = document.createElement('span');
+      if (k) {
+        const label = document.createElement('b');
+        label.textContent = k;
+        s.append(label, ' ');
+      }
+      const val = document.createElement('span');
+      val.textContent = v;
+      if (c) val.className = c;
+      s.append(val);
+      return s;
+    }),
+  );
+}
+
 export default function Chart(props: {
   code: string;
   tf: Tf;
@@ -68,6 +111,11 @@ export default function Chart(props: {
   positions?: Position[];
 }) {
   const el = useRef<HTMLDivElement>(null);
+  const ohlcBox = useRef<HTMLDivElement>(null);
+  /** true while the mouse is over a candle (then live ticks don't overwrite the readout) */
+  const hovering = useRef(false);
+  /** shows the latest candle in the readout */
+  const showLast = useRef<() => void>(() => {});
   const chartRef = useRef<IChartApi | null>(null);
   const candles = useRef<ISeriesApi<'Candlestick'> | null>(null);
   const lastBar = useRef<ApiBar | null>(null);
@@ -121,6 +169,29 @@ export default function Chart(props: {
     candles.current = c;
     chartRef.current = chart;
 
+    // O/H/L/C readout: the candle under the cursor, else the latest one.
+    const volumes = new Map<string | number, number>();
+    const indexByTime = new Map<string | number, number>();
+    const showAt = (i: number | undefined) => {
+      if (i == null) return false;
+      const data = c.data();
+      const bar = data[i];
+      if (!bar || !('open' in bar)) return false;
+      const prev = data[i - 1];
+      const key = bar.time as string | number;
+      renderOhlc(ohlcBox.current, bar, prev && 'close' in prev ? prev.close : null, volumes.get(key) ?? null);
+      return true;
+    };
+    showLast.current = () => {
+      if (!hovering.current) showAt(c.data().length - 1);
+    };
+    chart.subscribeCrosshairMove((param) => {
+      // param.time is the hovered bar's time (undefined off the chart or past the last candle)
+      const i = param.point && param.time != null ? indexByTime.get(param.time as string | number) : undefined;
+      hovering.current = showAt(i);
+      if (!hovering.current) showAt(c.data().length - 1);
+    });
+
     let cancelled = false;
     let first = true;
     const load = async () => {
@@ -143,6 +214,13 @@ export default function Chart(props: {
         s200.setData(r.sma200 ?? []);
         lastBar.current = bars.at(-1) ?? null;
         barTimes.current = bars.map((b) => b.time);
+        volumes.clear();
+        indexByTime.clear();
+        bars.forEach((b, i) => {
+          volumes.set(b.time, b.v);
+          indexByTime.set(b.time, i);
+        });
+        showLast.current();
         setLoadedTick((t) => t + 1);
         if (first && bars.length) {
           const show = intraday ? 120 : props.tf === 'D' ? 130 : 80;
@@ -261,11 +339,13 @@ export default function Chart(props: {
     const h = Math.max(b.h, p, props.tf === 'D' && props.quote?.high ? props.quote.high : 0);
     const l = Math.min(b.l, p, props.tf === 'D' && props.quote?.low ? props.quote.low : Infinity);
     candles.current.update({ time: b.time as Time, open: b.o, high: h, low: l, close: p });
+    showLast.current();
   }, [props.livePrice, props.tf, props.quote]);
 
   return (
     <div className="chart-box">
       <div ref={el} className="chart" />
+      <div ref={ohlcBox} className="chart-ohlc mono" />
       {loading && <div className="chart-overlay muted">Loading…</div>}
       {error && <div className="chart-overlay down">{error}</div>}
     </div>

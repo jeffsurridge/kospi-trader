@@ -1,5 +1,7 @@
 // Fundamental Quality score: the 13-metric checklist from Fundamental-Analysis.md,
 // adapted to Korean data (Naver + OpenDART). Pure functions, no I/O.
+// #12/#13 (sector and relative strength) are shown but not scored, so the score is out of 11:
+// Tier 1 = 9-11, Tier 2 = 7-8, Tier 3 = 0-6 (the spec's 11/8 cutoffs scaled to 11).
 //
 // Korean adaptations:
 //   #2  ROE threshold 12% (Korean market average is ~8-10%)
@@ -10,8 +12,28 @@
 //   #9  Beat rate -> operating profit positive in the last 5 quarters and up year-on-year
 //   #10 Revisions -> our own daily snapshots of Naver's consensus EPS
 //   #12 Sector vs SPY -> sector 3-month return vs the (equal-weighted) market
-import type { FcfYear } from './dart';
+//   #3/#11 growth uses DART year-to-date vs the same months last year (falls back to one quarter)
+//
+// Financial companies (banks, brokers, insurers, card cos): margin, revenue, debt and FCF don't
+// mean anything for a balance-sheet business, so #1/#3/#4/#5 swap to book-value growth, ROE
+// trend, leverage trend and dividend, and the ROE bar drops to 10%.
+import type { FcfYear, Ytd } from './dart';
 import type { Finance } from './naver';
+
+/** Bump when scoring rules change: the next score applies its tier at once (no 2-day wait). */
+export const SCORE_VERSION = 3;
+
+/** Shown on the card for context but not counted in the score. */
+const CONTEXT_IDS = new Set([12, 13]);
+/** Scored checks: 13 minus the 2 context ones. */
+export const MAX_SCORE = 11;
+const TIER1_MIN = 9;
+const TIER2_MIN = 7;
+/** Days of foreign/institutional net buying used for #6. */
+export const FLOW_DAYS = 60;
+
+/** Naver sector (업종) names scored with the financial-company checks. */
+export const FINANCIAL_SECTORS = new Set(['은행', '증권', '생명보험', '손해보험', '카드', '기타금융']);
 
 export type MetricGroup =
   | 'PROFITABILITY'
@@ -30,6 +52,8 @@ export type Metric = {
   na?: boolean;
   /** how far past the threshold (relative), used to pick the biggest risk when everything passes */
   headroom?: number;
+  /** shown for context, not counted in the score */
+  context?: boolean;
 };
 
 export type FundInput = {
@@ -42,6 +66,7 @@ export type FundInput = {
   ret63: number | null;
   fcf: FcfYear[] | null;
   buyback: { active: boolean; last: { date: string; title: string } | null } | null;
+  ytd?: Ytd | null;
   sector: { ret63: number; members: number; marketRet63: number } | null;
   sectorName: string | null;
   revision: { now: number; past: number; pastDate: string } | null;
@@ -49,11 +74,15 @@ export type FundInput = {
   dartEnabled: boolean;
 };
 
-export type FundResult = { metrics: Metric[]; score: number; tier: 1 | 2 | 3; biggestRisk: string };
+export type FundResult = { metrics: Metric[]; score: number; tier: 1 | 2 | 3; biggestRisk: string; financial: boolean };
 
 export const THRESHOLDS = {
   netMargin: 10,
   roe: 12,
+  finRoe: 10,
+  finBookGrowth: 5,
+  /** liabilities/equity may grow at most this much (relative %) year on year */
+  finLeverageRise: 10,
   revenueGrowth: 8,
   debtToEquity: 1.5,
   foreignHoldMin: 10,
@@ -108,7 +137,13 @@ export function evaluateFundamentals(x: FundInput): FundResult {
   const lastA = aa.at(-1);
   const prevA = aa.at(-2);
   const qLabel = lastQ != null ? x.quarter.periods[lastQ].title.replace(/\.$/, '') : '';
+  const fin = x.sectorName != null && FINANCIAL_SECTORS.has(x.sectorName);
+  // DART year-to-date, unless Naver already has a newer quarter (e.g. preliminary results).
+  const ytd = x.ytd && (lastQ == null || x.ytd.end >= x.quarter.periods[lastQ].key) ? x.ytd : null;
+  const ytdBasis = ytd ? (ytd.months === 12 ? ytd.label : `${ytd.label} YTD`) : '';
 
+  if (fin) m.push(...financialCore(x, { lastQ, yaQ, lastA, prevA, qLabel }));
+  else {
   // 1. Net margin (TTM from the last 4 quarters, else latest year)
   {
     let margin: number | null = null;
@@ -140,7 +175,7 @@ export function evaluateFundamentals(x: FundInput): FundResult {
 
   // 2. ROE
   {
-    const roe = v(x.annual, 'ROE', lastA) ?? v(x.quarter, 'ROE', lastQ);
+    const roe = v(x.quarter, 'ROE', lastQ) ?? v(x.annual, 'ROE', lastA);
     add(
       roe == null
         ? na(2, 'PROFITABILITY', `ROE (≥${THRESHOLDS.roe}% KR)`, 'not reported')
@@ -152,10 +187,24 @@ export function evaluateFundamentals(x: FundInput): FundResult {
     );
   }
 
-  // 3. Revenue growth YoY (latest quarter vs same quarter last year, else annual)
+  // 3. Revenue growth YoY: year-to-date vs same months last year (DART); in Q1, when YTD is a
+  //    single quarter, averaged with last full year. Else latest quarter, else annual.
   {
-    let g = growth(v(x.quarter, '매출액', lastQ), v(x.quarter, '매출액', yaQ));
-    let basis = qLabel ? `${qLabel} YoY` : '';
+    let g: number | null = null;
+    let basis = '';
+    if (ytd?.revenue) {
+      g = growth(ytd.revenue.now, ytd.revenue.prev);
+      basis = ytdBasis;
+      const fy = growth(v(x.annual, '매출액', lastA), v(x.annual, '매출액', prevA));
+      if (g != null && ytd.months === 3 && fy != null) {
+        g = (g + fy) / 2;
+        basis = `Q1 + FY avg`;
+      }
+    }
+    if (g == null) {
+      g = growth(v(x.quarter, '매출액', lastQ), v(x.quarter, '매출액', yaQ));
+      basis = qLabel ? `${qLabel} YoY` : '';
+    }
     if (g == null) {
       g = growth(v(x.annual, '매출액', lastA), v(x.annual, '매출액', prevA));
       basis = 'annual';
@@ -202,8 +251,9 @@ export function evaluateFundamentals(x: FundInput): FundResult {
       });
     }
   }
+  }
 
-  // 6. Smart money: foreign ownership + 20-day foreign & institutional net buying
+  // 6. Smart money: foreign ownership + 60-day foreign & institutional net buying
   {
     if (!x.trend.length) add(na(6, 'SMART MONEY', 'Foreign + Institutional', 'no investor flow data'));
     else {
@@ -212,7 +262,7 @@ export function evaluateFundamentals(x: FundInput): FundResult {
       const pass = net > 0 && hold >= THRESHOLDS.foreignHoldMin;
       add({
         id: 6, group: 'SMART MONEY', label: 'Foreign + Institutional',
-        value: `foreign own ${hold.toFixed(1)}% · 20d net ${shares(net)} sh`,
+        value: `foreign own ${hold.toFixed(1)}% · ${x.trend.length}d net ${shares(net)} sh`,
         verdict: pass ? 'PASS' : net <= 0 ? 'FAIL (net selling)' : 'FAIL (low foreign ownership)', pass,
         headroom: pass ? hold / 100 : 0,
       });
@@ -269,10 +319,11 @@ export function evaluateFundamentals(x: FundInput): FundResult {
   {
     if (x.cnsEps == null) add(na(10, 'EARNINGS PREDICTABILITY', 'Analyst Revision Trend', 'no analyst coverage'));
     else if (!x.revision) {
+      // No snapshot 7+ days old yet: no trend to judge, so N/A (= FAIL) like any missing data.
       add({
         id: 10, group: 'EARNINGS PREDICTABILITY', label: 'Analyst Revision Trend',
         value: `cons. EPS ₩${Math.round(x.cnsEps).toLocaleString('en-US')}`,
-        verdict: `NEUTRAL (tracking since ${x.trackingSince ?? 'today'})`, pass: true, headroom: 0.3,
+        verdict: `N/A — tracking since ${x.trackingSince ?? 'today'}, needs 7 days`, pass: false, na: true,
       });
     } else {
       const ch = growth(x.revision.now, x.revision.past) ?? 0;
@@ -285,21 +336,23 @@ export function evaluateFundamentals(x: FundInput): FundResult {
     }
   }
 
-  // 11. EPS growth YoY (latest quarter vs same quarter last year)
+  // 11. EPS growth YoY: year-to-date vs same months last year (DART), else latest quarter
   {
-    const now = v(x.quarter, 'EPS', lastQ);
-    const prev = v(x.quarter, 'EPS', yaQ);
+    const yp = ytd?.eps ?? ytd?.netIncome;
+    const now = yp ? yp.now : v(x.quarter, 'EPS', lastQ);
+    const prev = yp ? yp.prev : v(x.quarter, 'EPS', yaQ);
+    const basis = yp ? ytdBasis : qLabel;
     if (now == null || prev == null) add(na(11, 'EARNINGS PREDICTABILITY', 'EPS Growth (YoY)', 'not enough history'));
     else if (prev <= 0) {
       add({
         id: 11, group: 'EARNINGS PREDICTABILITY', label: 'EPS Growth (YoY)',
-        value: now > 0 ? `turned positive (${qLabel})` : `still negative (${qLabel})`,
+        value: now > 0 ? `turned positive (${basis})` : `still negative (${basis})`,
         verdict: now > 0 ? 'PASS' : 'FAIL', pass: now > 0, headroom: 0.1,
       });
     } else {
       const g = growth(now, prev)!;
       add({
-        id: 11, group: 'EARNINGS PREDICTABILITY', label: 'EPS Growth (YoY)', value: `${signedPct(g)} (${qLabel})`,
+        id: 11, group: 'EARNINGS PREDICTABILITY', label: 'EPS Growth (YoY)', value: `${signedPct(g)} (${basis})`,
         verdict: g > THRESHOLDS.epsGrowth ? 'PASS' : 'FAIL', pass: g > THRESHOLDS.epsGrowth,
         headroom: (g - THRESHOLDS.epsGrowth) / 100,
       });
@@ -336,15 +389,123 @@ export function evaluateFundamentals(x: FundInput): FundResult {
     }
   }
 
-  const score = m.filter((x) => x.pass).length;
-  const tier: 1 | 2 | 3 = score >= 11 ? 1 : score >= 8 ? 2 : 3;
-  return { metrics: m, score, tier, biggestRisk: pickRisk(m) };
+  // #12/#13 measure price strength, which the EMA stack already checks: shown, not scored.
+  for (const mt of m) if (CONTEXT_IDS.has(mt.id)) mt.context = true;
+  const score = m.filter((x) => x.pass && !x.context).length;
+  const tier: 1 | 2 | 3 = score >= TIER1_MIN ? 1 : score >= TIER2_MIN ? 2 : 3;
+  m.sort((a, b) => a.id - b.id);
+  return { metrics: m, score, tier, biggestRisk: pickRisk(m), financial: fin };
 }
 
-// Failures that hurt a technical trend most come first.
-const RISK_ORDER = [5, 4, 10, 7, 6, 12, 13, 9, 1, 2, 3, 11, 8];
+type Idx = { lastQ?: number; yaQ?: number; lastA?: number; prevA?: number; qLabel: string };
 
-function pickRisk(m: Metric[]) {
+/** Checks #1-#5 for banks, brokers, insurers and card companies. */
+function financialCore(x: FundInput, i: Idx): Metric[] {
+  const out: Metric[] = [];
+  const na = (id: number, group: MetricGroup, label: string, why: string): Metric => ({
+    id, group, label, value: 'N/A', verdict: why, pass: false, na: true,
+  });
+  // Latest quarter vs a year earlier, else latest year vs the year before.
+  const yoy = (row: string) => {
+    const now = v(x.quarter, row, i.lastQ);
+    const prev = v(x.quarter, row, i.yaQ);
+    if (now != null && prev != null) return { now, prev, basis: i.qLabel };
+    const an = v(x.annual, row, i.lastA);
+    const ap = v(x.annual, row, i.prevA);
+    if (an != null && ap != null) return { now: an, prev: ap, basis: x.annual.periods[i.lastA!].title.replace(/\.$/, '') };
+    return null;
+  };
+
+  // 1. Book value per share growth: how fast a lender/insurer compounds its capital.
+  {
+    const b = yoy('BPS');
+    const g = b ? growth(b.now, b.prev) : null;
+    const label = 'Book Value Growth (YoY)';
+    out.push(
+      g == null
+        ? na(1, 'PROFITABILITY', label, 'no book value history')
+        : {
+            id: 1, group: 'PROFITABILITY', label, value: `${signedPct(g)} (${b!.basis})`,
+            verdict: g >= THRESHOLDS.finBookGrowth ? 'PASS' : 'FAIL', pass: g >= THRESHOLDS.finBookGrowth,
+            headroom: g / THRESHOLDS.finBookGrowth - 1,
+          },
+    );
+  }
+
+  // 2. ROE, with a financial-sector bar.
+  {
+    const roe = v(x.quarter, 'ROE', i.lastQ) ?? v(x.annual, 'ROE', i.lastA);
+    const label = `ROE (≥${THRESHOLDS.finRoe}% fin.)`;
+    out.push(
+      roe == null
+        ? na(2, 'PROFITABILITY', label, 'not reported')
+        : {
+            id: 2, group: 'PROFITABILITY', label, value: p1(roe),
+            verdict: roe >= THRESHOLDS.finRoe ? 'PASS' : 'FAIL', pass: roe >= THRESHOLDS.finRoe,
+            headroom: roe / THRESHOLDS.finRoe - 1,
+          },
+    );
+  }
+
+  // 3. ROE trend: returns improving or holding (gross revenue swings with rates and markets).
+  {
+    const r = yoy('ROE');
+    const label = 'ROE Trend (YoY)';
+    out.push(
+      !r
+        ? na(3, 'PROFITABILITY', label, 'not enough history')
+        : {
+            id: 3, group: 'PROFITABILITY', label, value: `${p1(r.now)} vs ${p1(r.prev)} a year ago`,
+            verdict: r.now >= r.prev ? 'PASS' : 'FAIL', pass: r.now >= r.prev,
+            headroom: (r.now - r.prev) / 10,
+          },
+    );
+  }
+
+  // 4. Leverage trend: high leverage is normal for a financial; levering up fast is not.
+  {
+    const r = yoy('부채비율');
+    const ch = r ? growth(r.now, r.prev) : null;
+    const label = 'Leverage Trend (YoY)';
+    out.push(
+      ch == null
+        ? na(4, 'BALANCE SHEET', label, 'not reported')
+        : {
+            id: 4, group: 'BALANCE SHEET', label, value: `${(r!.now / 100).toFixed(2)}x (${signedPct(ch)})`,
+            verdict: ch <= THRESHOLDS.finLeverageRise ? 'PASS' : 'FAIL — levering up',
+            pass: ch <= THRESHOLDS.finLeverageRise,
+            headroom: 1 - ch / THRESHOLDS.finLeverageRise,
+          },
+    );
+  }
+
+  // 5. Dividend paid and not cut (FCF isn't meaningful for a lender or insurer).
+  {
+    const prev = v(x.annual, '주당배당금', i.prevA);
+    // Paid last year and blank this year = stopped (e.g. insurers suspending on solvency rules).
+    const now = v(x.annual, '주당배당금', i.lastA) ?? (prev != null && prev > 0 ? 0 : null);
+    const label = 'Dividend (not cut)';
+    if (now == null) out.push(na(5, 'BALANCE SHEET', label, 'no dividend reported'));
+    else {
+      const pass = now > 0 && (prev == null || now >= prev);
+      const fy = x.annual.periods[i.lastA!].title.replace(/\.$/, '');
+      out.push({
+        id: 5, group: 'BALANCE SHEET', label,
+        value: `₩${now.toLocaleString('en-US')}/sh (${fy}${prev != null ? ` vs ₩${prev.toLocaleString('en-US')}` : ''})`,
+        verdict: pass ? 'PASS' : now <= 0 ? 'FAIL (none)' : 'FAIL (cut)', pass,
+        headroom: prev ? now / prev - 1 : 0.1,
+      });
+    }
+  }
+  return out;
+}
+
+// Failures that hurt a technical trend most come first. Context checks (#12/#13) aren't scored,
+// so they aren't picked as the biggest risk either.
+const RISK_ORDER = [5, 4, 10, 7, 6, 9, 1, 2, 3, 11, 8];
+
+function pickRisk(all: Metric[]) {
+  const m = all.filter((x) => !x.context);
   const byId = new Map(m.map((x) => [x.id, x]));
   for (const id of RISK_ORDER) {
     const x = byId.get(id);

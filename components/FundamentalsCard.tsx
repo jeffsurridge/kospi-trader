@@ -1,5 +1,6 @@
 'use client';
 
+import { MAX_SCORE } from '@/lib/fundamentals';
 import type { Fundamentals } from '@/lib/types';
 import { sectorLabel } from '@/lib/sectorEn';
 import { num } from './format';
@@ -13,13 +14,20 @@ const GROUPS = ['PROFITABILITY', 'BALANCE SHEET', 'SMART MONEY', 'EARNINGS PREDI
 
 export type FundState = 'loading' | 'ok' | 'error';
 
-/** "10/13 · TIER 2 — CONDITIONALLY PREDICTABLE" pill (card header and chart header). */
+/** "8/11 · TIER 2 — CONDITIONALLY PREDICTABLE" pill (card header and chart header). */
 export function FundVerdict({ f }: { f: Fundamentals | null }) {
   if (!f?.tier) return null;
   return (
-    <span className={`fund-verdict t${f.tier}`} title={f.biggest_risk ? `Biggest risk: ${f.biggest_risk}` : undefined}>
-      {f.score}/13 · {TIER_VERDICT[f.tier]}
-    </span>
+    <>
+      <span className={`fund-verdict t${f.tier}`} title={f.biggest_risk ? `Biggest risk: ${f.biggest_risk}` : undefined}>
+        {f.score}/{MAX_SCORE} · {TIER_VERDICT[f.tier]}
+      </span>
+      {f.pending_tier != null && f.pending_tier !== f.tier && (
+        <span className="muted small" title="Tier changes apply once the new tier is scored again on a later day">
+          → Tier {f.pending_tier} if it holds tomorrow
+        </span>
+      )}
+    </>
   );
 }
 
@@ -57,10 +65,15 @@ export default function FundamentalsCard(props: { f: Fundamentals | null; state:
               if (!rows.length) return null;
               return (
                 <div key={g} className="fund-group">
-                  <div className="fund-group-title">{g}</div>
+                  <div className="fund-group-title">
+                    {g}
+                    {rows.every((m) => m.context) && ' · not scored'}
+                  </div>
                   {rows.map((m) => (
                     <div key={m.id} className="fund-row">
-                      <span className={`tick ${m.pass ? 'ok' : m.na ? 'soft' : 'no'}`}>{m.pass ? '✓' : m.na ? '–' : '✕'}</span>
+                      <span className={`tick ${m.context ? 'soft' : m.pass ? 'ok' : m.na ? 'soft' : 'no'}`}>
+                        {m.pass ? '✓' : m.na ? '–' : '✕'}
+                      </span>
                       <span className="fund-label">{m.label}</span>
                       <span className="fund-value mono">{m.value}</span>
                       <span className={`fund-v ${m.pass ? 'up' : m.na ? 'muted' : 'down'}`}>{m.verdict}</span>
