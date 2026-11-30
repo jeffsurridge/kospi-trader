@@ -469,6 +469,57 @@ a {
   position: relative;
   height: 440px;
 }
+/* Drawing toolbar down the chart's left edge (under the O/H/L/C readout). */
+.draw-tools {
+  position: absolute;
+  top: 30px;
+  left: 6px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 3px;
+  background: rgba(17, 22, 31, 0.85);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.draw-tools button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 5px;
+  color: var(--muted);
+}
+.draw-tools button:hover:not(:disabled) {
+  color: var(--text);
+  background: var(--card-2);
+}
+.draw-tools button.active {
+  color: var(--accent);
+  background: var(--card-2);
+}
+.draw-tools button:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.draw-tools .swatch span {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+.draw-tools .swatch.active span {
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px currentColor;
+}
+.draw-sep {
+  height: 1px;
+  margin: 2px 3px;
+  background: var(--line);
+}
+.chart-box.drawing .chart {
+  cursor: crosshair;
+}
 /* O/H/L/C readout over the chart's top-left corner */
 .chart-ohlc {
   position: absolute;

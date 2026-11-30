@@ -105,6 +105,17 @@ create table if not exists sniper_watchlist (
   added_at timestamptz not null default now()
 );
 
+-- Your chart drawings, per stock. points = [{t: unix seconds, p: price}], shown on every timeframe.
+create table if not exists chart_drawings (
+  id         bigserial primary key,
+  code       text not null,
+  kind       text not null,          -- hline | trend | rect
+  points     jsonb not null,
+  color      text not null,
+  created_at timestamptz not null default now()
+);
+create index if not exists chart_drawings_code_idx on chart_drawings (code);
+
 create table if not exists quotes (
   code       text primary key,
   price      float8,
