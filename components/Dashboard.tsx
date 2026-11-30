@@ -281,7 +281,7 @@ export default function Dashboard() {
   const primaryTf = String(settings?.entryTimeframes?.[0] ?? 10);
   const tfs: Tf[] = useMemo(() => {
     const intr = (settings?.entryTimeframes ?? [10]).map(String) as Tf[];
-    return [...new Set<Tf>(['5', '10', ...intr])].sort((a, b) => Number(a) - Number(b)).concat(['D', 'W']);
+    return [...new Set<Tf>(['5', '10', ...intr, '60', '240'])].sort((a, b) => Number(a) - Number(b)).concat(['D', 'W']);
   }, [settings]);
 
   const selQuote = selected ? quotes[selected] : undefined;
@@ -339,7 +339,7 @@ export default function Dashboard() {
                   <div className="tf-tabs">
                     {tfs.map((t) => (
                       <button key={t} className={t === tf ? 'active' : ''} onClick={() => chooseTf(t)}>
-                        {t === 'D' ? 'Daily' : t === 'W' ? 'Weekly' : `${t}m`}
+                        {t === 'D' ? 'Daily' : t === 'W' ? 'Weekly' : t === '60' ? '1h' : t === '240' ? '4h' : `${t}m`}
                       </button>
                     ))}
                   </div>

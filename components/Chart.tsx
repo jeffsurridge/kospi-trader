@@ -41,7 +41,7 @@ type ApiBar = { time: string | number; o: number; h: number; l: number; c: numbe
 type ZoneSeries = { series: ISeriesApi<'Baseline'>; price: number; pos: number };
 
 /** How many bars past the last candle the position zones reach. */
-const ZONE_EXTEND: Record<string, number> = { '5': 24, '10': 15, D: 10, W: 6 };
+const ZONE_EXTEND: Record<string, number> = { '5': 24, '10': 15, '60': 10, '240': 8, D: 10, W: 6 };
 
 /** The next n bar times after `last`, skipping nights and weekends (KST session 09:00-15:30). */
 function futureTimes(last: string | number, tf: string, n: number): (string | number)[] {

@@ -128,7 +128,7 @@ export type StockDetail = {
   daily: DailyEval | null;
 };
 
-export type Tf = '5' | '10' | 'D' | 'W';
+export type Tf = '5' | '10' | '60' | '240' | 'D' | 'W';
 
 export type FundMetric = {
   id: number;
