@@ -64,10 +64,13 @@ export async function fetchStockBasic(code: string) {
   };
 }
 
+/** Naver chart path: stocks are `item/{code}`, the KOSPI / KOSDAQ indices `index/{code}`. */
+const chartPath = (code: string) => (code === 'KOSPI' || code === 'KOSDAQ' ? `index/${code}` : `item/${code}`);
+
 export async function fetchDailyBars(code: string, fromYmd: string): Promise<Bar[]> {
   const to = compact(kstDate());
   const d = await getJson<any[]>(
-    `https://api.stock.naver.com/chart/domestic/item/${code}/day?startDateTime=${compact(fromYmd)}0000&endDateTime=${to}2359`,
+    `https://api.stock.naver.com/chart/domestic/${chartPath(code)}/day?startDateTime=${compact(fromYmd)}0000&endDateTime=${to}2359`,
   );
   return (d ?? [])
     .map((r) => {
@@ -88,7 +91,7 @@ export async function fetchDailyBars(code: string, fromYmd: string): Promise<Bar
 
 export async function fetchMinuteBars(code: string, from: number, to: number): Promise<MBar[]> {
   const d = await getJson<any[]>(
-    `https://api.stock.naver.com/chart/domestic/item/${code}/minute?startDateTime=${naverStamp(from)}&endDateTime=${naverStamp(to)}`,
+    `https://api.stock.naver.com/chart/domestic/${chartPath(code)}/minute?startDateTime=${naverStamp(from)}&endDateTime=${naverStamp(to)}`,
   );
   return (d ?? [])
     .map((r) => {

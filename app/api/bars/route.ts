@@ -1,6 +1,6 @@
 import { aggregateMinutes, atr, ema, sma, toWeekly } from '@/lib/indicators';
 import { chartTime } from '@/lib/kst';
-import { isCode } from '@/lib/queries';
+import { isChartCode } from '@/lib/queries';
 import { getSettings } from '@/lib/settings';
 import { q } from '@/lib/db';
 import { loadDaily, loadMinutes, syncDaily, syncMinutes } from '@/lib/store';
@@ -14,7 +14,7 @@ export async function GET(req: Request) {
   const url = new URL(req.url);
   const code = url.searchParams.get('code');
   const tf = url.searchParams.get('tf') ?? '10';
-  if (!isCode(code)) return Response.json({ error: 'bad code' }, { status: 400 });
+  if (!isChartCode(code)) return Response.json({ error: 'bad code' }, { status: 400 });
   const s = await getSettings();
 
   let bars: ChartBar[];

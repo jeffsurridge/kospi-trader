@@ -11,6 +11,7 @@ import { FundVerdict, type FundState } from './FundamentalsCard';
 import CandidateTable from './CandidateTable';
 import { SnipeToggle } from './Crosshair';
 import { feesOf } from '@/lib/positions';
+import { INDEX_CODES, isIndex } from '@/lib/queries';
 import Chart from './Chart';
 import SettingsModal from './SettingsModal';
 import StockPanel from './StockPanel';
@@ -19,6 +20,7 @@ import { audioReady, playAlertSound, unlockAudio } from './sound';
 
 const SOUND_PREF = 'kospi-trader:sound';
 const TF_PREF = 'kospi-trader:tf';
+const LEVELS_PREF = 'kospi-trader:levels';
 
 function sessionLabel(now: Date) {
   if (!isWeekday(now)) return { text: 'Weekend', cls: 'closed' };
@@ -35,6 +37,8 @@ export default function Dashboard() {
   const [quotes, setQuotes] = useState<Record<string, Quote>>({});
   const [settings, setSettings] = useState<Settings | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  // KOSPI / KOSDAQ index open in the chart (no stock panels, watchlist or fundamentals)
+  const selIndex = isIndex(selected);
   const [tf, setTf] = useState<Tf>('10');
   const [connected, setConnected] = useState(false);
   const [soundOn, setSoundOn] = useState(false);
@@ -193,20 +197,21 @@ export default function Dashboard() {
   useEffect(() => {
     if (!selected) return;
     setFund(null);
+    if (selIndex) return;
     loadFund(selected);
-  }, [selected, loadFund]);
+  }, [selected, selIndex, loadFund]);
 
   // tell the worker which stock is open so it streams quotes for it
   useEffect(() => {
-    if (!selected) return;
+    if (!selected || selIndex) return;
     fetch('/api/focus', { method: 'POST', body: JSON.stringify({ code: selected }) }).catch(() => {});
-  }, [selected]);
+  }, [selected, selIndex]);
 
   // Watchlist state of the open stock (for the star by the timeframe tabs)
   const [selWatch, setSelWatch] = useState(false);
   const [selSnipe, setSelSnipe] = useState(false);
   useEffect(() => {
-    if (!selected) return;
+    if (!selected || selIndex) return;
     let off = false;
     fetch(`/api/setup?code=${selected}`)
       .then((r) => r.json())
@@ -219,7 +224,24 @@ export default function Dashboard() {
     return () => {
       off = true;
     };
-  }, [selected, setupsTick]);
+  }, [selected, selIndex, setupsTick]);
+
+  // Which stop / target lines the chart shows for open positions (remembered across reloads).
+  const [levels, setLevels] = useState({ pos: true, daily: true });
+  useEffect(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem(LEVELS_PREF) ?? 'null');
+      if (v && typeof v === 'object') setLevels({ pos: v.pos !== false, daily: v.daily !== false });
+    } catch {}
+  }, []);
+  const toggleLevel = (k: 'pos' | 'daily') =>
+    setLevels((l) => {
+      const next = { ...l, [k]: !l[k] };
+      try {
+        localStorage.setItem(LEVELS_PREF, JSON.stringify(next));
+      } catch {}
+      return next;
+    });
 
   // The chosen timeframe sticks when you switch stocks (and across reloads).
   const chooseTf = (t: Tf) => {
@@ -276,12 +298,11 @@ export default function Dashboard() {
     document.title = unread ? `(${unread}) KOSPI Trader` : 'KOSPI Trader';
   }, [unread]);
 
-  const kospi = quotes['KOSPI'];
   const session = now ? sessionLabel(now) : { text: '', cls: 'closed' };
   const primaryTf = String(settings?.entryTimeframes?.[0] ?? 10);
   const tfs: Tf[] = useMemo(() => {
     const intr = (settings?.entryTimeframes ?? [10]).map(String) as Tf[];
-    return [...new Set<Tf>(['5', '10', ...intr, '60', '240'])].sort((a, b) => Number(a) - Number(b)).concat(['D', 'W']);
+    return [...new Set<Tf>(['1', '5', '10', ...intr, '60', '240'])].sort((a, b) => Number(a) - Number(b)).concat(['D', 'W']);
   }, [settings]);
 
   const selQuote = selected ? quotes[selected] : undefined;
@@ -294,13 +315,23 @@ export default function Dashboard() {
         <div className="brand">
           KOSPI<span>Trader</span>
         </div>
-        {kospi && (
-          <div className="index">
-            <span className="muted">KOSPI</span>
-            <strong>{num(kospi.price, 2)}</strong>
-            <span className={kospi.change_pct >= 0 ? 'up' : 'down'}>{pct(kospi.change_pct)}</span>
-          </div>
-        )}
+        {INDEX_CODES.map((ix) => {
+          const qx = quotes[ix];
+          return (
+            qx && (
+              <button
+                key={ix}
+                className={`index ${selected === ix ? 'active' : ''}`}
+                title={`Open the ${ix} chart`}
+                onClick={() => setSelected(ix)}
+              >
+                <span className="muted">{ix}</span>
+                <strong>{num(qx.price, 2)}</strong>
+                <span className={qx.change_pct >= 0 ? 'up' : 'down'}>{pct(qx.change_pct)}</span>
+              </button>
+            )
+          );
+        })}
         {now && (
           <div className={`session ${session.cls}`}>
             <span className="dot" />
@@ -343,22 +374,46 @@ export default function Dashboard() {
                       </button>
                     ))}
                   </div>
-                  <button
-                    className={`chart-star ${selWatch ? 'on' : ''}`}
-                    title={selWatch ? 'Remove from watchlist' : 'Add to watchlist'}
-                    onClick={() => toggleWatch(selected, !selWatch)}
-                  >
-                    {selWatch ? '★' : '☆'}
-                  </button>
-                  <SnipeToggle
-                    className="chart-snipe"
-                    size={16}
-                    on={selSnipe}
-                    onToggle={(on) => toggleSnipe(selected, on)}
-                  />
-                  <span className="chart-ticker">{selected}</span>
-                  <FundVerdict f={fund} />
+                  {selIndex ? (
+                    <span className="chart-ticker">{selected} index</span>
+                  ) : (
+                    <>
+                      <button
+                        className={`chart-star ${selWatch ? 'on' : ''}`}
+                        title={selWatch ? 'Remove from watchlist' : 'Add to watchlist'}
+                        onClick={() => toggleWatch(selected, !selWatch)}
+                      >
+                        {selWatch ? '★' : '☆'}
+                      </button>
+                      <SnipeToggle
+                        className="chart-snipe"
+                        size={16}
+                        on={selSnipe}
+                        onToggle={(on) => toggleSnipe(selected, on)}
+                      />
+                      <span className="chart-ticker">{selected}</span>
+                      <FundVerdict f={fund} />
+                    </>
+                  )}
                   <div className="spacer" />
+                  {selPositions.length > 0 && (
+                    <div className="level-toggles">
+                      <button
+                        className={levels.pos ? 'on' : ''}
+                        title="The position's own stop and target (as logged)"
+                        onClick={() => toggleLevel('pos')}
+                      >
+                        <i className="sw pos" /> SL/TP
+                      </button>
+                      <button
+                        className={levels.daily ? 'on' : ''}
+                        title={`Hybrid: stop ${settings?.atrMultDaily ?? 1}× the daily ATR below your entry, target 3R`}
+                        onClick={() => toggleLevel('daily')}
+                      >
+                        <i className="sw daily" /> Daily SL/TP
+                      </button>
+                    </div>
+                  )}
                   <div className="legend">
                     <span className="l9">EMA 9</span>
                     <span className="l20">EMA 20</span>
@@ -373,9 +428,13 @@ export default function Dashboard() {
                   quote={selQuote}
                   positions={selPositions}
                   fees={fees}
+                  atrMult={settings?.atrMultDaily}
+                  atrPeriod={settings?.atrPeriod}
+                  showPosLevels={levels.pos}
+                  showDailyLevels={levels.daily}
                 />
               </div>
-              {settings && (
+              {settings && !selIndex && (
                 <StockPanel
                   code={selected}
                   settings={settings}

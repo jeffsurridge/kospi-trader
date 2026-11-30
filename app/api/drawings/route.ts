@@ -1,5 +1,5 @@
 import { q } from '@/lib/db';
-import { isCode } from '@/lib/queries';
+import { isChartCode } from '@/lib/queries';
 
 export const dynamic = 'force-dynamic';
 
@@ -14,7 +14,7 @@ const COLS = `id::int as id, code, kind, points, color`;
 /** Drawings for one stock. */
 export async function GET(req: Request) {
   const code = new URL(req.url).searchParams.get('code');
-  if (!isCode(code)) return Response.json({ error: 'bad code' }, { status: 400 });
+  if (!isChartCode(code)) return Response.json({ error: 'bad code' }, { status: 400 });
   const drawings = await q(`select ${COLS} from chart_drawings where code = $1 order by id`, [code]);
   return Response.json({ drawings });
 }
@@ -22,7 +22,7 @@ export async function GET(req: Request) {
 /** { code, kind, points, color } -> the saved drawing. */
 export async function POST(req: Request) {
   const b = await req.json().catch(() => ({}));
-  if (!isCode(b.code) || !(b.kind in KINDS) || !isPoints(b.points, KINDS[b.kind]) || !isColor(b.color)) {
+  if (!isChartCode(b.code) || !(b.kind in KINDS) || !isPoints(b.points, KINDS[b.kind]) || !isColor(b.color)) {
     return Response.json({ error: 'bad drawing' }, { status: 400 });
   }
   const points = b.points.map((x: { t: number; p: number }) => ({ t: x.t, p: x.p }));
@@ -47,7 +47,7 @@ export async function DELETE(req: Request) {
   const id = Number(url.searchParams.get('id'));
   const code = url.searchParams.get('code');
   if (Number.isInteger(id) && id > 0) await q(`delete from chart_drawings where id = $1`, [id]);
-  else if (isCode(code) && url.searchParams.get('all') === '1') await q(`delete from chart_drawings where code = $1`, [code]);
+  else if (isChartCode(code) && url.searchParams.get('all') === '1') await q(`delete from chart_drawings where code = $1`, [code]);
   else return Response.json({ error: 'bad request' }, { status: 400 });
   return Response.json({ ok: true });
 }

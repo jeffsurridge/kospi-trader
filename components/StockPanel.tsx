@@ -5,7 +5,10 @@ import type { Settings } from '@/lib/settings';
 import { sectorLabel } from '@/lib/sectorEn';
 import { sizePosition } from '@/lib/sizing';
 import { feesOf } from '@/lib/positions';
-import { isMarketHours } from '@/lib/kst';
+import { isMarketHours, kstDate } from '@/lib/kst';
+import { atr } from '@/lib/indicators';
+
+const BASIS_PREF = 'kospi-trader:stop-basis';
 import type { Fundamentals, Position, Quote, StockDetail } from '@/lib/types';
 import CapBadge from './CapBadge';
 import FundamentalsCard, { type FundState } from './FundamentalsCard';
@@ -30,7 +33,22 @@ export default function StockPanel(props: {
   const { code, settings: s } = props;
   const [d, setD] = useState<StockDetail | null>(null);
   const tfs = s.entryTimeframes.map(String);
-  const [atrTf, setAtrTf] = useState<string>(tfs[0] ?? '10');
+  // Stop basis: 'D' = hybrid (daily ATR stop on your 10m entry), or an entry timeframe. Remembered.
+  const [atrTf, setAtrTfState] = useState<string>('D');
+  useEffect(() => {
+    try {
+      const v = localStorage.getItem(BASIS_PREF);
+      if (v && (v === 'D' || tfs.includes(v))) setAtrTfState(v);
+    } catch {}
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const setAtrTf = (v: string) => {
+    setAtrTfState(v);
+    try {
+      localStorage.setItem(BASIS_PREF, v);
+    } catch {}
+  };
+  const atrMult = atrTf === 'D' ? s.atrMultDaily : s.atrMult;
   const [atrVal, setAtrVal] = useState<number | null>(null);
   const [entryInput, setEntryInput] = useState('');
   const [sharesInput, setSharesInput] = useState('');
@@ -76,7 +94,13 @@ export default function StockPanel(props: {
     const load = () =>
       fetch(`/api/bars?code=${code}&tf=${atrTf}`)
         .then((r) => r.json())
-        .then((r) => !off && setAtrVal(r.atr ?? null))
+        .then((r) => {
+          if (off) return;
+          if (atrTf !== 'D' || !Array.isArray(r.bars)) return setAtrVal(r.atr ?? null);
+          // daily: completed days only (today's candle is still forming)
+          const bars = (r.bars as { time: string; h: number; l: number; c: number }[]).filter((b) => b.time < kstDate());
+          setAtrVal(atr(bars, s.atrPeriod).at(-1) ?? null);
+        })
         .catch(() => {});
     load();
     const t = setInterval(load, 60_000);
@@ -84,7 +108,7 @@ export default function StockPanel(props: {
       off = true;
       clearInterval(t);
     };
-  }, [code, atrTf]);
+  }, [code, atrTf, s.atrPeriod]);
 
   // order book
   useEffect(() => {
@@ -107,9 +131,9 @@ export default function StockPanel(props: {
   const calc = useMemo(
     () =>
       entry && atrVal
-        ? sizePosition({ entry, atr: atrVal, equityKrw: s.equityKrw, riskPct: s.riskPct, atrMult: s.atrMult })
+        ? sizePosition({ entry, atr: atrVal, equityKrw: s.equityKrw, riskPct: s.riskPct, atrMult })
         : null,
-    [entry, atrVal, s.equityKrw, s.riskPct, s.atrMult],
+    [entry, atrVal, s.equityKrw, s.riskPct, atrMult],
   );
   // Your own share count overrides the 1%-risk size; risk / value / reward follow it.
   const sharesOverride = sharesInput ? Math.floor(Number(sharesInput.replace(/,/g, ''))) : null;
@@ -241,16 +265,21 @@ export default function StockPanel(props: {
           <label>Stop basis</label>
           <div className="seg">
             {[...tfs, 'D'].map((t) => (
-              <button key={t} className={t === atrTf ? 'active' : ''} onClick={() => setAtrTf(t)}>
-                {t === 'D' ? 'Daily' : `${t}m`}
+              <button
+                key={t}
+                className={t === atrTf ? 'active' : ''}
+                title={t === 'D' ? `Hybrid: enter on the ${tfs[0] ?? 10}m, stop ${s.atrMultDaily}× the daily ATR below entry` : undefined}
+                onClick={() => setAtrTf(t)}
+              >
+                {t === 'D' ? 'Daily (hybrid)' : `${t}m`}
               </button>
             ))}
           </div>
         </div>
         <dl className="sizing">
-          <dt>ATR({s.atrPeriod})</dt>
+          <dt>{atrTf === 'D' ? 'Daily' : `${atrTf}m`} ATR({s.atrPeriod})</dt>
           <dd className="mono">{num(atrVal, 1)}</dd>
-          <dt>Stop ({s.atrMult}× ATR)</dt>
+          <dt>Stop ({atrMult}× ATR)</dt>
           <dd className="mono down">{num(sizing?.stop)}</dd>
           <dt>Take profit ({sizing?.rr ?? 3}R)</dt>
           <dd className="mono up">{num(sizing?.target)}</dd>
@@ -287,7 +316,7 @@ export default function StockPanel(props: {
         {sharesOverride && sizing && sizing.positionKrw > s.equityKrw && (
           <p className="warn small">Position value is more than your whole account ({krw(s.equityKrw)}).</p>
         )}
-        {sizing?.capped && <p className="warn small">Capped by account size: the stop is tight enough that 1% risk would need more than your whole account.</p>}
+        {sizing?.capped && <p className="warn small">Capped by account size: the stop is tight enough that {s.riskPct}% risk would need more than your whole account.</p>}
         <p className="muted small">
           Account {krw(s.equityKrw)}
           {fx ? ` ≈ ${usd(s.equityKrw, fx)} · USD/KRW ${num(fx, 2)}` : ''} (change in Settings)

@@ -15,9 +15,9 @@ import {
   type ISeriesApi,
   type Time,
 } from 'lightweight-charts';
-import { weekStart } from '@/lib/indicators';
+import { atr, weekStart } from '@/lib/indicators';
 import { breakEven, feesOf, type Fees } from '@/lib/positions';
-import { tickSize } from '@/lib/sizing';
+import { roundDownTick, takeProfit, tickSize } from '@/lib/sizing';
 import { DRAW_COLORS, DrawingsPrimitive, type DrawKind, type Drawing, type Pt } from './drawings';
 
 type Tool = 'select' | DrawKind;
@@ -41,7 +41,7 @@ type ApiBar = { time: string | number; o: number; h: number; l: number; c: numbe
 type ZoneSeries = { series: ISeriesApi<'Baseline'>; price: number; pos: number };
 
 /** How many bars past the last candle the position zones reach. */
-const ZONE_EXTEND: Record<string, number> = { '5': 24, '10': 15, '60': 10, '240': 8, D: 10, W: 6 };
+const ZONE_EXTEND: Record<string, number> = { '1': 60, '5': 24, '10': 15, '60': 10, '240': 8, D: 10, W: 6 };
 
 /** The next n bar times after `last`, skipping nights and weekends (KST session 09:00-15:30). */
 function futureTimes(last: string | number, tf: string, n: number): (string | number)[] {
@@ -128,6 +128,13 @@ export default function Chart(props: {
   positions?: Position[];
   /** for the break-even line */
   fees?: Fees;
+  /** stop = entry - atrMult x daily ATR(atrPeriod) for the daily SL/TP lines */
+  atrMult?: number;
+  atrPeriod?: number;
+  /** show each position's own SL/TP (zones + lines) */
+  showPosLevels?: boolean;
+  /** also show an SL/TP sized on the daily ATR */
+  showDailyLevels?: boolean;
 }) {
   const el = useRef<HTMLDivElement>(null);
   const ohlcBox = useRef<HTMLDivElement>(null);
@@ -147,6 +154,10 @@ export default function Chart(props: {
     lines: IPriceLine[];
   } | null>(null);
   const [loadedTick, setLoadedTick] = useState(0);
+  /** completed daily ATR by date (for the daily SL/TP lines) */
+  const [dailyAtr, setDailyAtr] = useState<{ t: string; atr: number }[]>([]);
+  /** extra prices the price scale should fit (the daily SL/TP) */
+  const fitPrices = useRef<number[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
@@ -438,6 +449,25 @@ export default function Chart(props: {
     };
   }, [props.code, props.tf]);
 
+  // Daily ATR history, so a position's daily stop uses the ATR of the last full day before it was opened.
+  const period = props.atrPeriod ?? 14;
+  useEffect(() => {
+    let off = false;
+    setDailyAtr([]);
+    fetch(`/api/bars?code=${props.code}&tf=D`)
+      .then((r) => r.json())
+      .then((r) => {
+        if (off || !Array.isArray(r.bars)) return;
+        const bars = r.bars as ApiBar[];
+        const a = atr(bars, period);
+        setDailyAtr(bars.flatMap((b, i) => (a[i] != null ? [{ t: String(b.time), atr: a[i]! }] : [])));
+      })
+      .catch(() => {});
+    return () => {
+      off = true;
+    };
+  }, [props.code, period]);
+
   // Position overlays: shaded reward (entry -> target) and risk (entry -> stop) zones from the bar the
   // position was opened on to a few bars into the future (like TradingView's long-position tool), plus
   // labelled price lines for entry / SL / TP. Kept across the 30s data refreshes and only redrawn when
@@ -448,8 +478,20 @@ export default function Chart(props: {
     const times = barTimes.current;
     if (!chart || !c || !times.length) return;
     const fees = props.fees ?? feesOf(null);
+    const showPos = props.showPosLevels ?? true;
+    const showDaily = !!props.showDailyLevels;
+    // daily-ATR stop / 3R target per position (ATR of the last full day before the entry)
+    const daily = (props.positions ?? []).map((p) => {
+      const day = kstDate(new Date(p.opened_at).getTime());
+      const a = [...dailyAtr].reverse().find((x) => x.t < day)?.atr ?? dailyAtr.at(-1)?.atr;
+      if (!showDaily || !a) return null;
+      const stop = roundDownTick(p.entry - a * (props.atrMult ?? 2));
+      return stop > 0 && stop < p.entry ? { stop, target: takeProfit(p.entry, stop) } : null;
+    });
     const posKey = JSON.stringify([
       fees,
+      showPos,
+      daily,
       (props.positions ?? []).map((p) => [p.id, p.entry, p.shares, p.stop, p.target, p.opened_at]),
     ]);
     const prev = overlays.current;
@@ -494,19 +536,43 @@ export default function Chart(props: {
           topFillColor2: reward ? fill : 'transparent',
           bottomFillColor1: reward ? 'transparent' : fill,
           bottomFillColor2: reward ? 'transparent' : fill,
+          // On 1m the stop/target are far outside a few minutes' range; fitting them would flatten the candles.
+          ...(props.tf === '1' ? { autoscaleInfoProvider: () => null } : {}),
         });
         series.setData(spans[pos].map((t) => ({ time: t as Time, value: price })));
         series.setSeriesOrder(0); // behind the candles
         zones.push({ series, price, pos });
       };
-      if (p.target != null) zone(p.target, true);
-      if (p.stop != null) zone(p.stop, false);
+      if (showPos && p.target != null) zone(p.target, true);
+      if (showPos && p.stop != null) zone(p.stop, false);
       const line = (price: number, color: string, title: string, style = LineStyle.Dashed) =>
         lines.push(c.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title }));
       line(p.entry, '#8b95a5', `Entry ${p.shares}`, LineStyle.Solid);
       line(breakEven(p.entry, p.shares, fees), '#e2e8f0', 'BE', LineStyle.Dotted);
-      if (p.stop != null) line(p.stop, DOWN, 'SL');
-      if (p.target != null) line(p.target, UP, 'TP');
+      if (showPos && p.stop != null) line(p.stop, DOWN, 'SL');
+      if (showPos && p.target != null) line(p.target, UP, 'TP');
+      const d = daily[pos];
+      if (d) {
+        line(d.stop, '#fb923c', 'D-SL', LineStyle.LargeDashed);
+        line(d.target, '#2dd4bf', 'D-TP', LineStyle.LargeDashed);
+      }
+    });
+    // Price lines don't widen the price scale, so fit the daily levels in explicitly (not on 1m,
+    // where they'd flatten the candles).
+    fitPrices.current = props.tf === '1' ? [] : daily.flatMap((d) => (d ? [d.stop, d.target] : []));
+    c.applyOptions({
+      autoscaleInfoProvider: (orig: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
+        const r = orig();
+        const extra = fitPrices.current;
+        if (!r || !extra.length) return r;
+        return {
+          ...r,
+          priceRange: {
+            minValue: Math.min(r.priceRange.minValue, ...extra),
+            maxValue: Math.max(r.priceRange.maxValue, ...extra),
+          },
+        };
+      },
     });
 
     // First time zones appear on this chart: scroll so the whole box is in view (keeps the zoom).
@@ -517,7 +583,7 @@ export default function Chart(props: {
       if (r && r.to < end) ts.setVisibleLogicalRange({ from: r.from + (end - r.to), to: end });
     }
     overlays.current = { chart, posKey, lastTime: times.at(-1)!, zones, lines };
-  }, [props.positions, props.fees, props.tf, loadedTick]);
+  }, [props.positions, props.fees, props.tf, props.atrMult, props.showPosLevels, props.showDailyLevels, dailyAtr, loadedTick]);
 
   // Tick the forming candle with the live price between refreshes.
   useEffect(() => {
