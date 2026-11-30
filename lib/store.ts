@@ -1,6 +1,6 @@
 // Read/write helpers shared by the worker and the API routes.
 import { q } from './db';
-import { eligibleSql, SETUP_JOINS } from './eligibility';
+import { eligibleSql, SETUP_JOINS, sniperSql } from './eligibility';
 import type { Settings } from './settings';
 import { addDays, isIntradayWindow, kstDate } from './kst';
 import { fetchDailyBars, fetchMinuteBars, fetchStockBasic, type Bar, type MBar } from './naver';
@@ -105,9 +105,20 @@ export async function getCandidateCodes(s: Settings): Promise<string[]> {
   return rows.map((r) => r.code);
 }
 
-/** Why a stock may alert: 'setup' (filtered D+W setup), 'watch' (watchlist only), or null (it may not). */
-export async function alertSource(code: string, s: Settings): Promise<'setup' | 'watch' | null> {
+/**
+ * Why a stock may alert: 'setup' (filtered D+W setup), 'watch' (watchlist only), or null (it may not).
+ * With `sniper`, only a filtered D+W setup that is also a sniper setup may alert (as 'setup').
+ */
+export async function alertSource(code: string, s: Settings, sniper = false): Promise<'setup' | 'watch' | null> {
   const e = eligibleSql(s, 2);
+  if (sniper) {
+    const sn = sniperSql(s, 2 + e.params.length);
+    const [r] = await q<{ ok: boolean }>(
+      `select (${e.sql} and ${sn.sql}) as ok ${SETUP_JOINS} where s.code = $1`,
+      [code, ...e.params, ...sn.params],
+    );
+    return r?.ok ? 'setup' : null;
+  }
   const [r] = await q<{ setup: boolean; watch: boolean }>(
     `select coalesce((select ${e.sql} ${SETUP_JOINS} where s.code = $1), false) as setup,
             exists (select 1 from watchlist where code = $1) as watch`,

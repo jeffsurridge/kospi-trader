@@ -92,7 +92,7 @@ async function refreshUniverse(s: Settings) {
 
 async function createAlert(a: {
   code: string;
-  kind: 'swing' | 'watch' | 'entry';
+  kind: 'swing' | 'watch' | 'entry' | 'sniper';
   tf: string;
   barTime: Date;
   price: number;
@@ -101,8 +101,8 @@ async function createAlert(a: {
   message: string;
   s: Settings;
 }) {
-  // Gate: only filtered D+W setups and the watchlist may alert.
-  const source = await alertSource(a.code, a.s);
+  // Gate: only filtered D+W setups and the watchlist may alert; sniper pings only for sniper setups.
+  const source = await alertSource(a.code, a.s, a.kind === 'sniper');
   if (!source) return;
   const size =
     a.atr != null
@@ -129,16 +129,17 @@ async function evaluateDailyCode(code: string, s: Settings, prev: { confluence: 
   await q(
     `insert into setups (code, as_of, close, avg_value, d_ema9, d_ema20, d_ema50, d_atr,
                          w_as_of, w_close, w_ema9, w_ema20, w_ema50,
-                         daily_ok, weekly_ok, d_stack, w_stack, confluence, updated_at)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18, now())
+                         daily_ok, weekly_ok, d_stack, w_stack, confluence, w_atr, w_above, d_ema9_prev, updated_at)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21, now())
      on conflict (code) do update set
        as_of = excluded.as_of, close = excluded.close, avg_value = excluded.avg_value,
        d_ema9 = excluded.d_ema9, d_ema20 = excluded.d_ema20, d_ema50 = excluded.d_ema50, d_atr = excluded.d_atr,
        w_as_of = excluded.w_as_of, w_close = excluded.w_close, w_ema9 = excluded.w_ema9,
        w_ema20 = excluded.w_ema20, w_ema50 = excluded.w_ema50,
        daily_ok = excluded.daily_ok, weekly_ok = excluded.weekly_ok, d_stack = excluded.d_stack,
-       w_stack = excluded.w_stack, confluence = excluded.confluence, updated_at = now()`,
-    [code, r.asOf, r.close, r.avgValue, r.dEma9, r.dEma20, r.dEma50, r.dAtr, r.wAsOf, r.wClose, r.wEma9, r.wEma20, r.wEma50, r.dailyOk, r.weeklyOk, r.dStack, r.wStack, r.confluence],
+       w_stack = excluded.w_stack, confluence = excluded.confluence, w_atr = excluded.w_atr,
+       w_above = excluded.w_above, d_ema9_prev = excluded.d_ema9_prev, updated_at = now()`,
+    [code, r.asOf, r.close, r.avgValue, r.dEma9, r.dEma20, r.dEma50, r.dAtr, r.wAsOf, r.wClose, r.wEma9, r.wEma20, r.wEma50, r.dailyOk, r.weeklyOk, r.dStack, r.wStack, r.confluence, r.wAtr, r.wAbove, r.dEma9Prev],
   );
 
   // New D+W confluence -> swing alert (createAlert applies your D+W filter).
@@ -228,6 +229,9 @@ async function intradayCode(code: string, s: Settings) {
 function describe(ev: IntradayEvent, tf: number, s: Settings) {
   if (ev.kind === 'watch') {
     return `Closing above 9 EMA on ${tf}m (${s.aboveBars} bars, close ${fmt(ev.close)} vs EMA ${fmt(ev.ema9)}). Wait for the pullback.`;
+  }
+  if (ev.kind === 'sniper') {
+    return `Sniper: fresh weekly turn, daily tight to 9 EMA, ${tf}m dipped to 9 EMA (low ${fmt(ev.low)}, EMA ${fmt(ev.ema9)}) and closed above at ${fmt(ev.close)}.`;
   }
   return `Pulled back to 9 EMA on ${tf}m (low ${fmt(ev.low)}, EMA ${fmt(ev.ema9)}, close ${fmt(ev.close)}). Entry zone.`;
 }

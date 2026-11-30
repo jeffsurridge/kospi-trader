@@ -89,6 +89,11 @@ create table if not exists setups (
   updated_at timestamptz not null default now()
 );
 
+-- Sniper inputs (see sniperSql in lib/eligibility.ts).
+alter table setups add column if not exists w_atr float8;
+alter table setups add column if not exists w_above integer;
+alter table setups add column if not exists d_ema9_prev float8;
+
 create table if not exists watchlist (
   code     text primary key,
   added_at timestamptz not null default now()

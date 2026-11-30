@@ -26,6 +26,22 @@ export function eligibleSql(s: Settings, firstParam = 1) {
   return { sql, params: [s.minAvgValueKrw, s.minPrice, s.requireEmaStack, s.setupMaxTier ?? 3, caps] as unknown[] };
 }
 
+/**
+ * Extra WHERE clause for a sniper setup (on top of eligibleSql). `s.close` is the last completed
+ * daily close, which is also this week's price so far.
+ *  - the weekly close has been above its 9 EMA for 1..maxWeeks weeks (a fresh turn)
+ *  - price is 0..N weekly ATRs above the weekly 9 EMA, and 0..N daily ATRs above the daily 9 EMA
+ *  - the daily 9 EMA is rising
+ */
+export function sniperSql(s: Settings, firstParam = 1) {
+  const p = (i: number) => `$${firstParam + i}`;
+  const sql = `(s.w_above between 1 and ${p(0)}
+    and s.w_atr > 0 and s.close > s.w_ema9 and (s.close - s.w_ema9) / s.w_atr <= ${p(1)}
+    and s.d_atr > 0 and s.close > s.d_ema9 and (s.close - s.d_ema9) / s.d_atr <= ${p(2)}
+    and s.d_ema9 > s.d_ema9_prev)`;
+  return { sql, params: [s.sniperMaxWeeks ?? 2, s.sniperWeeklyAtr ?? 1, s.sniperDailyAtr ?? 1] as unknown[] };
+}
+
 export const SETUP_JOINS = `
   from setups s
   left join stocks st on st.code = s.code
