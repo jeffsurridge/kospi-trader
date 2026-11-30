@@ -45,7 +45,7 @@ export default function AlertFeed(props: {
         </div>
       </div>
       <div className="chips">
-        {(['all', 'entry', 'watch', 'swing'] as Filter[]).map((f) => (
+        {(['all', 'sniper', 'entry', 'watch', 'swing'] as Filter[]).map((f) => (
           <button key={f} className={`chip ${filter === f ? 'active' : ''}`} onClick={() => setFilter(f)}>
             {f === 'all' ? 'All' : KIND_LABEL[f]}
             {f !== 'all' && count(f) > 0 && <span className="chip-count">{count(f)}</span>}
@@ -96,7 +96,7 @@ export default function AlertFeed(props: {
               </span>
             </div>
             <div className="alert-msg">{a.message}</div>
-            {a.kind === 'entry' && a.shares != null && (
+            {(a.kind === 'entry' || a.kind === 'sniper') && a.shares != null && (
               <div className="alert-size">
                 <span>
                   Entry <b>{num(a.price)}</b>

@@ -38,6 +38,7 @@ export const STATE_LABEL: Record<string, string> = {
 };
 
 export const KIND_LABEL: Record<string, string> = {
+  sniper: 'SNIPER',
   entry: 'ENTRY',
   watch: 'WATCH',
   swing: 'SWING',

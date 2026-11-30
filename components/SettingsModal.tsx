@@ -119,6 +119,24 @@ export default function SettingsModal(props: {
         </fieldset>
 
         <fieldset>
+          <legend>Sniper setups</legend>
+          <label>
+            Max weeks above weekly 9 EMA
+            <input {...numIn('sniperMaxWeeks')} />
+            <span className="hint">Weekly close above the 9 EMA for only this many weeks (a fresh turn)</span>
+          </label>
+          <label>
+            Max distance from weekly 9 EMA (ATR)
+            <input {...numIn('sniperWeeklyAtr')} />
+          </label>
+          <label>
+            Max distance from daily 9 EMA (ATR)
+            <input {...numIn('sniperDailyAtr')} />
+            <span className="hint">Not fanned out: close above the 9 EMA by at most this many ATRs</span>
+          </label>
+        </fieldset>
+
+        <fieldset>
           <legend>Scanner</legend>
           <label>
             Markets

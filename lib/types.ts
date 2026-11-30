@@ -1,5 +1,5 @@
 // Shapes the API returns to the browser.
-export type AlertKind = 'swing' | 'watch' | 'entry';
+export type AlertKind = 'swing' | 'watch' | 'entry' | 'sniper';
 
 export type Alert = {
   id: number;
@@ -55,6 +55,15 @@ export type Candidate = {
   d_atr: number | null;
   w_close: number | null;
   w_ema9: number | null;
+  w_ema50: number | null;
+  /** completed weekly closes in a row above the weekly 9 EMA */
+  w_above: number | null;
+  /** sniper setup: passes the D+W filter and the sniper rules */
+  sniper: boolean;
+  /** daily close above the daily 9 EMA, in daily ATRs */
+  d_ext: number | null;
+  /** price above the weekly 9 EMA, in weekly ATRs */
+  w_ext: number | null;
   daily_ok: boolean | null;
   weekly_ok: boolean | null;
   d_stack: boolean | null;
@@ -94,6 +103,9 @@ export type DailyEval = {
   wEma9: number | null;
   wEma20: number | null;
   wEma50: number | null;
+  wAtr: number | null;
+  wAbove: number;
+  dEma9Prev: number | null;
   dailyOk: boolean;
   weeklyOk: boolean;
   dStack: boolean;

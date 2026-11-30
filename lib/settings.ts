@@ -22,6 +22,12 @@ export type Settings = {
   setupMaxTier: 1 | 2 | 3;
   /** D+W setup filter: allowed cap labels. */
   setupCaps: ('large' | 'mid' | 'small' | 'dog')[];
+  /** Sniper: max completed weekly closes in a row above the weekly 9 EMA (a fresh turn). */
+  sniperMaxWeeks: number;
+  /** Sniper: price at most this many weekly ATRs above the weekly 9 EMA. */
+  sniperWeeklyAtr: number;
+  /** Sniper: daily close at most this many daily ATRs above the daily 9 EMA. */
+  sniperDailyAtr: number;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -38,6 +44,9 @@ export const DEFAULT_SETTINGS: Settings = {
   requireEmaStack: false,
   setupMaxTier: 3,
   setupCaps: ['large', 'mid', 'small', 'dog'],
+  sniperMaxWeeks: 2,
+  sniperWeeklyAtr: 1,
+  sniperDailyAtr: 1,
 };
 
 export async function getSettings(): Promise<Settings> {

@@ -11,6 +11,7 @@
   --watch: #f5b942;
   --entry: #22c55e;
   --swing: #4aa8ff;
+  --sniper: #ff5fa2;
   --radius: 10px;
   color-scheme: dark;
 }
@@ -355,6 +356,17 @@ a {
   background: rgba(34, 197, 94, 0.15);
   color: var(--entry);
 }
+.badge.sniper {
+  background: rgba(255, 95, 162, 0.15);
+  color: var(--sniper);
+}
+.alert.sniper {
+  border-left-color: var(--sniper);
+}
+.hf.sn {
+  color: var(--sniper);
+  background: rgba(255, 95, 162, 0.12);
+}
 .badge.watch {
   background: rgba(245, 185, 66, 0.15);
   color: var(--watch);
@@ -392,6 +404,14 @@ a {
   border-radius: 5px;
   font-size: 12px;
   color: var(--muted);
+}
+/* List tabs wrap onto a second row instead of overflowing the sidebar. */
+.list .tabs {
+  flex-wrap: wrap;
+}
+.list .tabs button {
+  flex: 1 1 auto;
+  white-space: nowrap;
 }
 .tf-tabs button.active,
 .tabs button.active,

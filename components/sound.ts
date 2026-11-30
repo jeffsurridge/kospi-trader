@@ -30,7 +30,14 @@ function tone(freq: number, at: number, dur: number, vol: number, type: Oscillat
 export function playAlertSound(kind: AlertKind) {
   if (!ctx) return;
   void ctx.resume();
-  if (kind === 'entry') {
+  if (kind === 'sniper') {
+    // quick high double-tap, then the entry triad: "this is the one"
+    tone(1568, 0, 0.08, 0.35, 'square');
+    tone(1568, 0.12, 0.08, 0.35, 'square');
+    tone(784, 0.3, 0.18, 0.35, 'triangle');
+    tone(988, 0.4, 0.18, 0.35, 'triangle');
+    tone(1319, 0.5, 0.4, 0.4, 'triangle');
+  } else if (kind === 'entry') {
     // bright rising triad, played twice: "act now"
     [0, 0.45].forEach((o) => {
       tone(784, o, 0.18, 0.35, 'triangle');
