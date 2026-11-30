@@ -8,19 +8,28 @@ export type Fees = {
   commission: number;
   /** tax on the sell only */
   sellTax: number;
+  /** minimum commission per order, KRW */
+  minCommission: number;
 };
 
-export const feesOf = (s?: Pick<Settings, 'commissionPct' | 'sellTaxPct'> | null): Fees => ({
+export const feesOf = (s?: Pick<Settings, 'commissionPct' | 'sellTaxPct' | 'minCommissionKrw'> | null): Fees => ({
   commission: (s?.commissionPct ?? 0.06) / 100,
   sellTax: (s?.sellTaxPct ?? 0.2) / 100,
+  minCommission: s?.minCommissionKrw ?? 4000,
 });
 
+/** Commission on one order of this value: the % rate, but never below the per-order minimum. */
+export const commissionKrw = (value: number, f: Fees) => Math.max(f.minCommission, value * f.commission);
+
 /**
- * Lowest sell price (on a valid tick) that covers the buy commission, the sell commission and
- * the sell tax: entry x (1 + c) = BE x (1 - c - tax).
+ * Lowest sell price (on a valid tick) at which selling `shares` covers the buy commission, the sell
+ * commission and the sell tax. Net proceeds n*P*(1-tax) - max(min, c*n*P) must reach the cost
+ * n*entry + buy commission, so P has to clear both the minimum-commission and the % case.
  */
-export function breakEven(entry: number, f: Fees) {
-  return roundUpTick((entry * (1 + f.commission)) / (1 - f.commission - f.sellTax));
+export function breakEven(entry: number, shares: number, f: Fees) {
+  const n = Math.max(1, shares);
+  const need = n * entry + commissionKrw(n * entry, f);
+  return roundUpTick(Math.max((need + f.minCommission) / (n * (1 - f.sellTax)), need / (n * (1 - f.commission - f.sellTax))));
 }
 
 export type PositionStats = {
@@ -46,7 +55,10 @@ export function positionStats(p: Position, live: number | null | undefined, fees
   const risk0 = p.initial_stop ?? p.stop;
   const perShareRisk = risk0 != null ? p.entry - risk0 : null;
   const cost = p.entry * p.shares;
-  const feesKrw = mark != null ? cost * fees.commission + mark * p.shares * (fees.commission + fees.sellTax) : null;
+  // buy commission + sell commission (each at least the per-order minimum) + sell tax
+  const sideFees = (sell: number) =>
+    commissionKrw(cost, fees) + commissionKrw(sell * p.shares, fees) + sell * p.shares * fees.sellTax;
+  const feesKrw = mark != null ? sideFees(mark) : null;
   const pnlKrw = mark != null && feesKrw != null ? (mark - p.entry) * p.shares - feesKrw : null;
   return {
     mark,
@@ -54,7 +66,7 @@ export function positionStats(p: Position, live: number | null | undefined, fees
     pnlPct: pnlKrw != null ? (pnlKrw / cost) * 100 : null,
     r: pnlKrw != null && perShareRisk && perShareRisk > 0 ? pnlKrw / (perShareRisk * p.shares) : null,
     feesKrw,
-    breakEven: breakEven(p.entry, fees),
+    breakEven: breakEven(p.entry, p.shares, fees),
     hit:
       p.closed_at || mark == null
         ? null
@@ -65,6 +77,6 @@ export function positionStats(p: Position, live: number | null | undefined, fees
             : null,
     // what's still at risk to the current stop, fees included (negative = locked-in profit)
     riskKrw:
-      p.stop != null ? (p.entry - p.stop) * p.shares + cost * fees.commission + p.stop * p.shares * (fees.commission + fees.sellTax) : null,
+      p.stop != null ? (p.entry - p.stop) * p.shares + sideFees(p.stop) : null,
   };
 }

@@ -92,7 +92,7 @@ export default function PositionCard(props: { p: Position; live: number | null; 
           </div>
           <div
             className="small"
-            title={`Sell at or above this price to be flat after the buy and sell commission (${(props.fees.commission * 100).toFixed(3)}% each) and the ${(props.fees.sellTax * 100).toFixed(2)}% sell tax`}
+            title={`Sell at or above this price to be flat after the buy and sell commission (${(props.fees.commission * 100).toFixed(3)}% each, min ₩${props.fees.minCommission.toLocaleString()} per order) and the ${(props.fees.sellTax * 100).toFixed(2)}% sell tax`}
           >
             <span className="muted">Break-even </span>
             <b className="mono">{num(s.breakEven)}</b>

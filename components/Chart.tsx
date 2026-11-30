@@ -504,7 +504,7 @@ export default function Chart(props: {
       const line = (price: number, color: string, title: string, style = LineStyle.Dashed) =>
         lines.push(c.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title }));
       line(p.entry, '#8b95a5', `Entry ${p.shares}`, LineStyle.Solid);
-      line(breakEven(p.entry, fees), '#e2e8f0', 'BE', LineStyle.Dotted);
+      line(breakEven(p.entry, p.shares, fees), '#e2e8f0', 'BE', LineStyle.Dotted);
       if (p.stop != null) line(p.stop, DOWN, 'SL');
       if (p.target != null) line(p.target, UP, 'TP');
     });
