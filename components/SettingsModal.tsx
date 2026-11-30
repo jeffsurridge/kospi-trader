@@ -126,6 +126,11 @@ export default function SettingsModal(props: {
             <span className="hint">Charged on the buy and on the sell (IBKR Korea, tiered: 0.06% up to ₩2.25B a month)</span>
           </label>
           <label>
+            Minimum commission per order (KRW)
+            <input {...numIn('minCommissionKrw')} />
+            <span className="hint">IBKR Korea tier I: ₩4,000. Applies below about {krw(s.commissionPct > 0 ? s.minCommissionKrw / (s.commissionPct / 100) : 0)} per order</span>
+          </label>
+          <label>
             Sell tax (%)
             <input {...numIn('sellTaxPct')} />
             <span className="hint">Securities transaction tax on sells (2026: 0.20% on KOSPI and KOSDAQ)</span>

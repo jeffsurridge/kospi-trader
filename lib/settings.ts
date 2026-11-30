@@ -30,6 +30,8 @@ export type Settings = {
   sniperDailyAtr: number;
   /** Broker commission, % of trade value, charged on both the buy and the sell (IBKR Korea tier I: 0.06%). */
   commissionPct: number;
+  /** Minimum commission per order, KRW (IBKR Korea tier I: 4,000). */
+  minCommissionKrw: number;
   /** Tax on sells, % of trade value (2026: 0.20% on KOSPI incl. rural tax, and on KOSDAQ). */
   sellTaxPct: number;
 };
@@ -53,6 +55,7 @@ export const DEFAULT_SETTINGS: Settings = {
   sniperDailyAtr: 1,
   commissionPct: 0.06,
   sellTaxPct: 0.2,
+  minCommissionKrw: 4000,
 };
 
 export async function getSettings(): Promise<Settings> {
