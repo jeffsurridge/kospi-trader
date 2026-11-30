@@ -2,7 +2,9 @@ import { aggregateMinutes, atr, ema, sma, toWeekly } from '@/lib/indicators';
 import { chartTime } from '@/lib/kst';
 import { isCode } from '@/lib/queries';
 import { getSettings } from '@/lib/settings';
+import { q } from '@/lib/db';
 import { loadDaily, loadMinutes, syncDaily, syncMinutes } from '@/lib/store';
+import { fetchHourlyHistory } from '@/lib/yahoo';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,10 +26,20 @@ export async function GET(req: Request) {
       bars = daily.map((b) => ({ time: b.t, o: b.o, h: b.h, l: b.l, c: b.c, v: b.v }));
     } else {
       const n = Number(tf);
-      if (![1, 3, 5, 10, 15, 30, 60].includes(n)) return Response.json({ error: 'bad tf' }, { status: 400 });
+      if (![1, 3, 5, 10, 15, 30, 60, 240].includes(n)) return Response.json({ error: 'bad tf' }, { status: 400 });
       await syncMinutes(code, { maxAgeMs: 60_000 });
       // 45 days of stored minutes, so the 200 SMA has history as it builds up
-      bars = aggregateMinutes(await loadMinutes(code, 45), n).map((b) => ({
+      let src = await loadMinutes(code, 45);
+      if (n >= 60) {
+        // 1h / 4h: we only hold about a week of minutes, so older candles come from Yahoo's hourly
+        // bars. Our minutes take over from the first full day we have (that day's start is the cut).
+        const KST = 9 * 3600_000;
+        const cut = src.length ? (Math.floor((src[0].ts + KST) / 86_400_000) + 1) * 86_400_000 - KST : Infinity;
+        const [st] = await q<{ market: string }>(`select market from stocks where code = $1`, [code]);
+        const hist = (await fetchHourlyHistory(code, st?.market ?? null)).filter((b) => b.ts < cut);
+        src = [...hist, ...src.filter((b) => b.ts >= cut)];
+      }
+      bars = aggregateMinutes(src, n).map((b) => ({
         time: chartTime(b.ts),
         o: b.o,
         h: b.h,
