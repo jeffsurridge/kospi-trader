@@ -79,8 +79,13 @@ export default function SettingsModal(props: {
             <input {...numIn('riskPct')} />
           </label>
           <label>
-            Stop = ATR ×
+            Stop = {s.entryTimeframes[0] ?? 10}m ATR ×
             <input {...numIn('atrMult')} />
+          </label>
+          <label>
+            Stop = daily ATR ×
+            <input {...numIn('atrMultDaily')} />
+            <span className="hint">Hybrid: enter on the {s.entryTimeframes[0] ?? 10}m pullback, stop this many daily ATRs below entry, target 3R</span>
           </label>
           <label>
             ATR period

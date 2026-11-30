@@ -9,11 +9,12 @@ const cache = new Map<string, { at: number; bars: MBar[] }>();
 
 /** ~2 years of hourly bars (bar start, unix ms). Cached for 6 hours; [] if Yahoo is unavailable. */
 export async function fetchHourlyHistory(code: string, market: string | null): Promise<MBar[]> {
-  const symbol = `${code}.${market === 'KOSDAQ' ? 'KQ' : 'KS'}`;
+  const symbol =
+    code === 'KOSPI' ? '^KS11' : code === 'KOSDAQ' ? '^KQ11' : `${code}.${market === 'KOSDAQ' ? 'KQ' : 'KS'}`;
   const hit = cache.get(symbol);
   if (hit && Date.now() - hit.at < TTL) return hit.bars;
   try {
-    const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=60m&range=730d`, {
+    const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?interval=60m&range=730d`, {
       headers: { 'User-Agent': UA },
       signal: AbortSignal.timeout(10_000),
       cache: 'no-store',

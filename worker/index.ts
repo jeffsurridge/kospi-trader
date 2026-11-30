@@ -280,8 +280,7 @@ async function quoteCycle(s: Settings) {
   // open positions always get live prices (for P&L and stop/target checks)
   for (const r of await q<{ code: string }>(`select distinct code from positions where closed_at is null`)) codes.add(r.code);
   const rows = await fetchQuotes([...codes]);
-  rows.push(await fetchIndex('KOSPI'));
-  if (s.markets.includes('KOSDAQ')) rows.push(await fetchIndex('KOSDAQ'));
+  rows.push(await fetchIndex('KOSPI'), await fetchIndex('KOSDAQ'));
   await upsertQuotes(rows);
   await notify('quotes');
 }

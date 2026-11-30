@@ -3,8 +3,10 @@ export type Settings = {
   equityKrw: number;
   /** % of equity risked per trade. */
   riskPct: number;
-  /** Stop = entry - atrMult x ATR(atrPeriod) of the timeframe. */
+  /** Stop = entry - atrMult x ATR(atrPeriod) of the entry timeframe (10m). */
   atrMult: number;
+  /** Hybrid stop: enter on the 10m, stop = entry - atrMultDaily x daily ATR (last completed day). */
+  atrMultDaily: number;
   atrPeriod: number;
   /** Entry chart timeframes in minutes to scan (5 and/or 10). */
   entryTimeframes: number[];
@@ -40,6 +42,7 @@ export const DEFAULT_SETTINGS: Settings = {
   equityKrw: 100_000_000,
   riskPct: 1,
   atrMult: 2,
+  atrMultDaily: 1,
   atrPeriod: 14,
   entryTimeframes: [10],
   aboveBars: 2,
