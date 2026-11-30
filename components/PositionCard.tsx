@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import { positionStats } from '@/lib/positions';
+import { positionStats, type Fees } from '@/lib/positions';
 import type { Position } from '@/lib/types';
 import { krw, num, pct, signedKrw } from './format';
 
@@ -19,9 +19,9 @@ const toNum = (v: string) => {
 };
 
 /** One open position: live P&L, editable entry / shares / stop / target, close or delete. */
-export default function PositionCard(props: { p: Position; live: number | null; onChange: () => void }) {
+export default function PositionCard(props: { p: Position; live: number | null; fees: Fees; onChange: () => void }) {
   const { p } = props;
-  const s = positionStats(p, props.live);
+  const s = positionStats(p, props.live, props.fees);
   const initial = () => Object.fromEntries(FIELDS.map((f) => [f.key, p[f.key] == null ? '' : String(p[f.key])])) as Record<Field, string>;
   const [form, setForm] = useState(initial);
   const [exit, setExit] = useState('');
@@ -90,6 +90,20 @@ export default function PositionCard(props: { p: Position; live: number | null; 
           <div className="muted small">
             {s.riskKrw != null && (s.riskKrw > 0 ? `${krw(s.riskKrw)} at risk to the stop` : `${krw(-s.riskKrw)} locked in at the stop`)}
           </div>
+          <div
+            className="small"
+            title={`Sell at or above this price to be flat after the buy and sell commission (${(props.fees.commission * 100).toFixed(3)}% each) and the ${(props.fees.sellTax * 100).toFixed(2)}% sell tax`}
+          >
+            <span className="muted">Break-even </span>
+            <b className="mono">{num(s.breakEven)}</b>
+            {s.mark != null && (
+              <span className={`mono ${s.mark >= s.breakEven ? 'up' : 'down'}`}>
+                {' '}
+                ({pct(((s.mark - s.breakEven) / s.breakEven) * 100, 2)})
+              </span>
+            )}
+          </div>
+          <div className="muted small">Fees {krw(s.feesKrw)} · P&amp;L is after fees</div>
         </div>
 
         <div className="pos-fields">

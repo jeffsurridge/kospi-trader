@@ -10,6 +10,7 @@ export function tickSize(price: number) {
 }
 
 export const roundDownTick = (p: number) => Math.floor(p / tickSize(p)) * tickSize(p);
+export const roundUpTick = (p: number) => Math.ceil(p / tickSize(p)) * tickSize(p);
 
 export type Sizing = {
   entry: number;

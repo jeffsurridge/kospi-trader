@@ -2,14 +2,15 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { Candidate, Position, Quote } from '@/lib/types';
-import { positionStats } from '@/lib/positions';
+import { feesOf, positionStats } from '@/lib/positions';
 import type { CapTier } from '@/lib/capTier';
 import type { Settings } from '@/lib/settings';
 import CapBadge from './CapBadge';
 import TierBadge from './TierBadge';
+import { Crosshair, SnipeToggle } from './Crosshair';
 import { compactKrw, krw, num, pct, signedKrw } from './format';
 
-type Tab = 'setups' | 'sniper' | 'watch' | 'pos' | 'all';
+type Tab = 'setups' | 'sniper' | 'snipewl' | 'watch' | 'pos' | 'all';
 type Market = 'ALL' | 'KOSPI' | 'KOSDAQ';
 type Sort = 'value' | 'gain' | 'loss' | 'cap' | 'fund' | 'name';
 
@@ -52,6 +53,7 @@ export default function CandidateTable(props: {
   selected: string | null;
   onSelect: (code: string) => void;
   onToggleWatch: (code: string, on: boolean) => void;
+  onToggleSnipe: (code: string, on: boolean) => void;
   positions: { open: Position[]; closed: Position[] };
 }) {
   const [tab, setTab] = useState<Tab>('setups');
@@ -103,7 +105,9 @@ export default function CandidateTable(props: {
   }, [tab, market, sort, filter, limit]);
 
   const rows = useMemo(() => {
-    const list = props.candidates.filter((c) => (tab === 'watch' ? c.watch : tab === 'sniper' ? c.sniper : c.eligible));
+    const list = props.candidates.filter((c) =>
+      tab === 'watch' ? c.watch : tab === 'sniper' ? c.sniper : tab === 'snipewl' ? c.snipe : c.eligible,
+    );
     return list
       .map((c) => {
         const q = props.quotes[c.code];
@@ -116,13 +120,16 @@ export default function CandidateTable(props: {
         (a, b) =>
           (STATE_RANK[a.state ?? ''] ?? 3) - (STATE_RANK[b.state ?? ''] ?? 3) ||
           // sniper: tightest to the daily 9 EMA first
-          (tab === 'sniper' ? (a.c.d_ext ?? 99) - (b.c.d_ext ?? 99) : 0) ||
+          (tab === 'sniper' || tab === 'snipewl' ? Math.abs(a.c.d_ext ?? 99) - Math.abs(b.c.d_ext ?? 99) : 0) ||
           Math.abs(a.dist ?? 99) - Math.abs(b.dist ?? 99),
       );
   }, [props.candidates, props.quotes, props.primaryTf, tab]);
 
   const nSetups = props.candidates.filter((c) => c.eligible).length;
   const nSniper = props.candidates.filter((c) => c.sniper).length;
+  const nSnipe = props.candidates.filter((c) => c.snipe).length;
+  const sniped = (code: string) => props.candidates.some((c) => c.code === code && c.snipe);
+  const sniperTab = tab === 'sniper' || tab === 'snipewl';
   const nBase = props.candidates.filter((c) => c.base).length;
   const maxTier = props.settings?.setupMaxTier ?? 3;
   const caps = props.settings?.setupCaps?.length ? props.settings.setupCaps : ALL_CAPS;
@@ -133,11 +140,12 @@ export default function CandidateTable(props: {
   };
   const posRows = useMemo(() => {
     const live = (p: Position) => props.quotes[p.code]?.price ?? p.price;
+    const fees = feesOf(props.settings);
     return {
-      open: props.positions.open.map((p) => ({ p, s: positionStats(p, live(p)) })),
-      closed: props.positions.closed.map((p) => ({ p, s: positionStats(p) })),
+      open: props.positions.open.map((p) => ({ p, s: positionStats(p, live(p), fees) })),
+      closed: props.positions.closed.map((p) => ({ p, s: positionStats(p, null, fees) })),
     };
-  }, [props.positions, props.quotes]);
+  }, [props.positions, props.quotes, props.settings]);
   const openPnl = posRows.open.reduce((a, r) => a + (r.s.pnlKrw ?? 0), 0);
   const openRisk = posRows.open.reduce((a, r) => a + Math.max(0, r.s.riskKrw ?? 0), 0);
 
@@ -166,20 +174,27 @@ export default function CandidateTable(props: {
   );
 
   /** Sniper row detail: weeks above the weekly 9 EMA, distance from the 9 EMAs in ATRs, weekly 50 overhead. */
+  // Hand-picked stocks may sit outside the sniper limits: those values are greyed out.
+  const maxWeeks = props.settings?.sniperMaxWeeks ?? 2;
+  const wLim = props.settings?.sniperWeeklyAtr ?? 1;
+  const dLim = props.settings?.sniperDailyAtr ?? 1;
   const sniperBadges = (c: Candidate, price: number | null) => {
     const w50Over = c.w_ema50 != null && price != null && c.w_ema50 > price ? ((c.w_ema50 - price) / price) * 100 : null;
+    const wOk = c.w_above != null && c.w_above >= 1 && c.w_above <= maxWeeks;
     return (
       <>
-        <span className="hf ok" title="Completed weekly closes in a row above the weekly 9 EMA">
-          W{c.w_above}
-        </span>
+        {c.w_above != null && (
+          <span className={`hf ${wOk ? 'ok' : 'no'}`} title="Completed weekly closes in a row above the weekly 9 EMA">
+            W{c.w_above}
+          </span>
+        )}
         {c.w_ext != null && (
-          <span className="hf sn" title="Price above the weekly 9 EMA, in weekly ATRs">
+          <span className={`hf ${c.w_ext > 0 && c.w_ext <= wLim ? 'sn' : 'no'}`} title="Price above the weekly 9 EMA, in weekly ATRs">
             W {c.w_ext.toFixed(1)}A
           </span>
         )}
         {c.d_ext != null && (
-          <span className="hf sn" title="Daily close above the daily 9 EMA, in daily ATRs">
+          <span className={`hf ${c.d_ext > 0 && c.d_ext <= dLim ? 'sn' : 'no'}`} title="Daily close above the daily 9 EMA, in daily ATRs">
             D {c.d_ext.toFixed(1)}A
           </span>
         )}
@@ -225,6 +240,7 @@ export default function CandidateTable(props: {
                   </span>
                 </button>
                 {star(r.code, watched(r.code))}
+                <SnipeToggle on={sniped(r.code)} onToggle={(on) => props.onToggleSnipe(r.code, on)} />
               </div>
             ))}
           </div>
@@ -241,6 +257,13 @@ export default function CandidateTable(props: {
           title="Fresh weekly turn (1-2 weeks above the weekly 9 EMA), price within 1 ATR of the weekly and daily 9 EMAs"
         >
           Sniper <span className="muted">{nSniper}</span>
+        </button>
+        <button
+          className={tab === 'snipewl' ? 'active' : ''}
+          onClick={() => setTab('snipewl')}
+          title="Your sniper watchlist: scanned on 10m for sniper entries even without the D+W rules"
+        >
+          <Crosshair size={12} /> Sniper WL <span className="muted">{nSnipe}</span>
         </button>
         <button className={tab === 'watch' ? 'active' : ''} onClick={() => setTab('watch')}>
           Watchlist <span className="muted">{nWatch}</span>
@@ -349,7 +372,7 @@ export default function CandidateTable(props: {
                       <TierBadge tier={p.tier} score={p.score} />
                       {p.name}
                     </div>
-                    <div className="muted small nowrap" title={`SL ${num(p.stop)} · TP ${num(p.target)}`}>
+                    <div className="muted small nowrap" title={`SL ${num(p.stop)} · TP ${num(p.target)} · break-even ${num(s.breakEven)} after fees`}>
                       {num(p.shares)} @ {num(p.entry)}
                     </div>
                   </td>
@@ -383,10 +406,16 @@ export default function CandidateTable(props: {
                 </tr>
               ))}
 
-            {(tab === 'setups' || tab === 'sniper' || tab === 'watch') &&
+            {(tab === 'setups' || sniperTab || tab === 'watch') &&
               rows.map(({ c, price, chg, state, dist }) => (
                 <tr key={c.code} className={props.selected === c.code ? 'sel' : ''} onClick={() => props.onSelect(c.code)}>
-                  <td>{star(c.code, c.watch)}</td>
+                  <td>
+                    {sniperTab ? (
+                      <SnipeToggle on={c.snipe} onToggle={(on) => props.onToggleSnipe(c.code, on)} />
+                    ) : (
+                      star(c.code, c.watch)
+                    )}
+                  </td>
                   <td>
                     <div className="name">
                       <CapBadge cap={c.market_cap} price={price} />
@@ -395,7 +424,7 @@ export default function CandidateTable(props: {
                     </div>
                     <div className="muted small nowrap">
                       {c.code}
-                      {tab === 'sniper' ? sniperBadges(c, price) : hfBadges(c)}
+                      {sniperTab ? sniperBadges(c, price) : hfBadges(c)}
                     </div>
                   </td>
                   <td className="r mono">{num(price)}</td>
@@ -447,11 +476,13 @@ export default function CandidateTable(props: {
             stop and target are then drawn on the chart.
           </p>
         )}
-        {(tab === 'setups' || tab === 'sniper' || tab === 'watch') && rows.length === 0 && (
+        {(tab === 'setups' || sniperTab || tab === 'watch') && rows.length === 0 && (
           <p className="muted empty-note">
             {tab === 'watch'
               ? 'Star a stock (search above, or from All stocks) to always scan it, even without daily/weekly confluence.'
-              : tab === 'sniper'
+              : tab === 'snipewl'
+                ? 'Click the crosshair on a stock (in search, the Sniper tab, or next to the star above the chart) to add it. It gets SNIPER pings when a 10m bar dips to the 9 EMA and closes above it, even if it isn’t a D+W setup.'
+                : tab === 'sniper'
                 ? `No sniper setups right now: none of the ${nSetups} filtered D+W setups turned up on the weekly in the last ${props.settings?.sniperMaxWeeks ?? 2} weeks while staying within ${props.settings?.sniperDailyAtr ?? 1} ATR of the daily 9 EMA.`
                 : filtered && nBase > 0
                 ? `No setups match the filter (${nBase} D+W setups in total).`

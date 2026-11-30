@@ -16,6 +16,7 @@ import {
   type Time,
 } from 'lightweight-charts';
 import { weekStart } from '@/lib/indicators';
+import { breakEven, feesOf, type Fees } from '@/lib/positions';
 import { chartTime, kstDate } from '@/lib/kst';
 import type { Position, Quote, Tf } from '@/lib/types';
 
@@ -109,6 +110,8 @@ export default function Chart(props: {
   quote?: Quote;
   /** open positions in this stock: drawn as entry / stop / target zones */
   positions?: Position[];
+  /** for the break-even line */
+  fees?: Fees;
 }) {
   const el = useRef<HTMLDivElement>(null);
   const ohlcBox = useRef<HTMLDivElement>(null);
@@ -258,7 +261,11 @@ export default function Chart(props: {
     const c = candles.current;
     const times = barTimes.current;
     if (!chart || !c || !times.length) return;
-    const posKey = JSON.stringify((props.positions ?? []).map((p) => [p.id, p.entry, p.shares, p.stop, p.target, p.opened_at]));
+    const fees = props.fees ?? feesOf(null);
+    const posKey = JSON.stringify([
+      fees,
+      (props.positions ?? []).map((p) => [p.id, p.entry, p.shares, p.stop, p.target, p.opened_at]),
+    ]);
     const prev = overlays.current;
     if (prev && prev.chart === chart && prev.posKey === posKey && prev.lastTime === times.at(-1)) return;
 
@@ -311,6 +318,7 @@ export default function Chart(props: {
       const line = (price: number, color: string, title: string, style = LineStyle.Dashed) =>
         lines.push(c.createPriceLine({ price, color, lineWidth: 1, lineStyle: style, axisLabelVisible: true, title }));
       line(p.entry, '#8b95a5', `Entry ${p.shares}`, LineStyle.Solid);
+      line(breakEven(p.entry, fees), '#e2e8f0', 'BE', LineStyle.Dotted);
       if (p.stop != null) line(p.stop, DOWN, 'SL');
       if (p.target != null) line(p.target, UP, 'TP');
     });
@@ -323,7 +331,7 @@ export default function Chart(props: {
       if (r && r.to < end) ts.setVisibleLogicalRange({ from: r.from + (end - r.to), to: end });
     }
     overlays.current = { chart, posKey, lastTime: times.at(-1)!, zones, lines };
-  }, [props.positions, props.tf, loadedTick]);
+  }, [props.positions, props.fees, props.tf, loadedTick]);
 
   // Tick the forming candle with the live price between refreshes.
   useEffect(() => {

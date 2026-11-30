@@ -93,13 +93,15 @@ export async function setState(key: string, value: string) {
   );
 }
 
-/** Stocks the intraday scanner watches: D+W setups that pass your filter, plus your watchlist. */
+/** Stocks the intraday scanner watches: D+W setups that pass your filter, plus both watchlists. */
 export async function getCandidateCodes(s: Settings): Promise<string[]> {
   const e = eligibleSql(s);
   const rows = await q<{ code: string }>(
     `select s.code ${SETUP_JOINS} where ${e.sql}
      union
-     select code from watchlist`,
+     select code from watchlist
+     union
+     select code from sniper_watchlist`,
     e.params,
   );
   return rows.map((r) => r.code);
@@ -107,17 +109,26 @@ export async function getCandidateCodes(s: Settings): Promise<string[]> {
 
 /**
  * Why a stock may alert: 'setup' (filtered D+W setup), 'watch' (watchlist only), or null (it may not).
- * With `sniper`, only a filtered D+W setup that is also a sniper setup may alert (as 'setup').
+ * With `sniper`, only a filtered D+W setup that is also a sniper setup ('setup') or a stock on the
+ * sniper watchlist ('snipe') may alert. The regular watchlist doesn't get sniper pings, and the
+ * sniper watchlist doesn't get the other kinds.
  */
-export async function alertSource(code: string, s: Settings, sniper = false): Promise<'setup' | 'watch' | null> {
+export async function alertSource(
+  code: string,
+  s: Settings,
+  sniper = false,
+): Promise<'setup' | 'watch' | 'snipe' | null> {
   const e = eligibleSql(s, 2);
   if (sniper) {
     const sn = sniperSql(s, 2 + e.params.length);
-    const [r] = await q<{ ok: boolean }>(
-      `select (${e.sql} and ${sn.sql}) as ok ${SETUP_JOINS} where s.code = $1`,
+    const [r] = await q<{ ok: boolean; snipe: boolean }>(
+      `select coalesce((select ${e.sql} and ${sn.sql} ${SETUP_JOINS} where s.code = $1), false) as ok,
+              exists (select 1 from sniper_watchlist where code = $1) as snipe`,
       [code, ...e.params, ...sn.params],
     );
-    return r?.ok ? 'setup' : null;
+    if (r?.ok) return 'setup';
+    if (r?.snipe) return 'snipe';
+    return null;
   }
   const [r] = await q<{ setup: boolean; watch: boolean }>(
     `select coalesce((select ${e.sql} ${SETUP_JOINS} where s.code = $1), false) as setup,

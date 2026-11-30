@@ -363,6 +363,25 @@ a {
 .alert.sniper {
   border-left-color: var(--sniper);
 }
+.snipe {
+  color: var(--muted);
+  padding: 0 4px;
+  line-height: 1;
+}
+.snipe:hover {
+  color: var(--text);
+}
+.snipe.on {
+  color: var(--sniper);
+}
+.chart-snipe {
+  padding: 2px 4px;
+  margin-left: -6px;
+}
+.wl.sn {
+  color: var(--sniper);
+  border-color: rgba(255, 95, 162, 0.5);
+}
 .hf.sn {
   color: var(--sniper);
   background: rgba(255, 95, 162, 0.12);

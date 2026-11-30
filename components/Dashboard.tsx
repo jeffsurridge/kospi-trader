@@ -9,6 +9,8 @@ import type { Fundamentals, Position } from '@/lib/types';
 import AlertFeed from './AlertFeed';
 import { FundVerdict, type FundState } from './FundamentalsCard';
 import CandidateTable from './CandidateTable';
+import { SnipeToggle } from './Crosshair';
+import { feesOf } from '@/lib/positions';
 import Chart from './Chart';
 import SettingsModal from './SettingsModal';
 import StockPanel from './StockPanel';
@@ -202,12 +204,17 @@ export default function Dashboard() {
 
   // Watchlist state of the open stock (for the star by the timeframe tabs)
   const [selWatch, setSelWatch] = useState(false);
+  const [selSnipe, setSelSnipe] = useState(false);
   useEffect(() => {
     if (!selected) return;
     let off = false;
     fetch(`/api/setup?code=${selected}`)
       .then((r) => r.json())
-      .then((r) => !off && setSelWatch(!!r?.watch))
+      .then((r) => {
+        if (off) return;
+        setSelWatch(!!r?.watch);
+        setSelSnipe(!!r?.snipe);
+      })
       .catch(() => {});
     return () => {
       off = true;
@@ -248,6 +255,14 @@ export default function Dashboard() {
     setSetupsTick((t) => t + 1);
   };
 
+  const toggleSnipe = async (code: string, on: boolean) => {
+    if (code === selected) setSelSnipe(on);
+    if (on) await fetch('/api/watchlist', { method: 'POST', body: JSON.stringify({ code, list: 'sniper' }) });
+    else await fetch(`/api/watchlist?code=${code}&list=sniper`, { method: 'DELETE' });
+    loadCandidates();
+    setSetupsTick((t) => t + 1);
+  };
+
   /** Quick settings change from the D+W filter bar (saved, so the worker's alerts follow it). */
   const updateSettings = async (patch: Partial<Settings>) => {
     setSettings((prev) => (prev ? { ...prev, ...patch } : prev));
@@ -270,6 +285,7 @@ export default function Dashboard() {
   }, [settings]);
 
   const selQuote = selected ? quotes[selected] : undefined;
+  const fees = useMemo(() => feesOf(settings), [settings]);
   const selPositions = useMemo(() => positions.open.filter((p) => p.code === selected), [positions.open, selected]);
 
   return (
@@ -334,6 +350,12 @@ export default function Dashboard() {
                   >
                     {selWatch ? '★' : '☆'}
                   </button>
+                  <SnipeToggle
+                    className="chart-snipe"
+                    size={16}
+                    on={selSnipe}
+                    onToggle={(on) => toggleSnipe(selected, on)}
+                  />
                   <span className="chart-ticker">{selected}</span>
                   <FundVerdict f={fund} />
                   <div className="spacer" />
@@ -350,6 +372,7 @@ export default function Dashboard() {
                   livePrice={selQuote?.price ?? null}
                   quote={selQuote}
                   positions={selPositions}
+                  fees={fees}
                 />
               </div>
               {settings && (
@@ -388,6 +411,7 @@ export default function Dashboard() {
           selected={selected}
           onSelect={setSelected}
           onToggleWatch={toggleWatch}
+          onToggleSnipe={toggleSnipe}
           positions={positions}
         />
       </main>
