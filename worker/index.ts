@@ -101,7 +101,8 @@ async function createAlert(a: {
   message: string;
   s: Settings;
 }) {
-  // Gate: only filtered D+W setups and the watchlist may alert; sniper pings only for sniper setups.
+  // Gate: only filtered D+W setups and the watchlist may alert; sniper pings only for sniper
+  // setups and the sniper watchlist.
   const source = await alertSource(a.code, a.s, a.kind === 'sniper');
   if (!source) return;
   const size =
@@ -160,7 +161,9 @@ async function evaluateDailyCode(code: string, s: Settings, prev: { confluence: 
 
 async function dailyScan(s: Settings, opts: { silent: boolean }) {
   const codes = (
-    await q<{ code: string }>(`select code from stocks where active union select code from watchlist`)
+    await q<{ code: string }>(
+      `select code from stocks where active union select code from watchlist union select code from sniper_watchlist`,
+    )
   ).map((r) => r.code);
   const prevRows = new Map(
     (await q<{ code: string; confluence: boolean | null }>(`select code, confluence from setups`)).map((r) => [r.code, r]),
@@ -231,7 +234,7 @@ function describe(ev: IntradayEvent, tf: number, s: Settings) {
     return `Closing above 9 EMA on ${tf}m (${s.aboveBars} bars, close ${fmt(ev.close)} vs EMA ${fmt(ev.ema9)}). Wait for the pullback.`;
   }
   if (ev.kind === 'sniper') {
-    return `Sniper: fresh weekly turn, daily tight to 9 EMA, ${tf}m dipped to 9 EMA (low ${fmt(ev.low)}, EMA ${fmt(ev.ema9)}) and closed above at ${fmt(ev.close)}.`;
+    return `Sniper: ${tf}m dipped to 9 EMA (low ${fmt(ev.low)}, EMA ${fmt(ev.ema9)}) and closed above at ${fmt(ev.close)}.`;
   }
   return `Pulled back to 9 EMA on ${tf}m (low ${fmt(ev.low)}, EMA ${fmt(ev.ema9)}, close ${fmt(ev.close)}). Entry zone.`;
 }
@@ -303,7 +306,7 @@ async function fundamentalsJob(s: Settings) {
       await q<{ code: string }>(
         `select s.code from setups s join stocks st on st.code = s.code
          where st.active and s.avg_value >= $1 and s.close >= $2
-         union select code from watchlist`,
+         union select code from watchlist union select code from sniper_watchlist`,
         [s.minAvgValueKrw, s.minPrice],
       )
     ).map((r) => r.code);

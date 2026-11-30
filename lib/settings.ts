@@ -28,6 +28,10 @@ export type Settings = {
   sniperWeeklyAtr: number;
   /** Sniper: daily close at most this many daily ATRs above the daily 9 EMA. */
   sniperDailyAtr: number;
+  /** Broker commission, % of trade value, charged on both the buy and the sell (IBKR Korea tier I: 0.06%). */
+  commissionPct: number;
+  /** Tax on sells, % of trade value (2026: 0.20% on KOSPI incl. rural tax, and on KOSDAQ). */
+  sellTaxPct: number;
 };
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -47,6 +51,8 @@ export const DEFAULT_SETTINGS: Settings = {
   sniperMaxWeeks: 2,
   sniperWeeklyAtr: 1,
   sniperDailyAtr: 1,
+  commissionPct: 0.06,
+  sellTaxPct: 0.2,
 };
 
 export async function getSettings(): Promise<Settings> {

@@ -14,11 +14,12 @@ export async function GET(req: Request) {
   await syncDaily(code, { onlyIfStale: true }).catch(() => {});
   const daily = evaluateDailyWeekly(await loadDaily(code), s.atrPeriod);
   const [row] = await q(
-    `select st.name, st.name_en, st.market, st.market_cap, (w.code is not null) as watch, coalesce(su.intraday, '{}'::jsonb) as intraday,
+    `select st.name, st.name_en, st.market, st.market_cap, (w.code is not null) as watch, (sw.code is not null) as snipe, coalesce(su.intraday, '{}'::jsonb) as intraday,
             q.price, q.change_pct, q.high, q.low, q.volume, q.value, q.updated_at
      from (select $1::text as code) c
      left join stocks st on st.code = c.code
      left join watchlist w on w.code = c.code
+     left join sniper_watchlist sw on sw.code = c.code
      left join setups su on su.code = c.code
      left join quotes q on q.code = c.code`,
     [code],

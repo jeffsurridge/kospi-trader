@@ -99,6 +99,12 @@ create table if not exists watchlist (
   added_at timestamptz not null default now()
 );
 
+-- Hand-picked sniper candidates: scanned on 5m/10m and get SNIPER pings even without the D+W rules.
+create table if not exists sniper_watchlist (
+  code     text primary key,
+  added_at timestamptz not null default now()
+);
+
 create table if not exists quotes (
   code       text primary key,
   price      float8,

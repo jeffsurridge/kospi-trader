@@ -119,6 +119,20 @@ export default function SettingsModal(props: {
         </fieldset>
 
         <fieldset>
+          <legend>Fees</legend>
+          <label>
+            Commission per side (%)
+            <input {...numIn('commissionPct')} />
+            <span className="hint">Charged on the buy and on the sell (IBKR Korea, tiered: 0.06% up to ₩2.25B a month)</span>
+          </label>
+          <label>
+            Sell tax (%)
+            <input {...numIn('sellTaxPct')} />
+            <span className="hint">Securities transaction tax on sells (2026: 0.20% on KOSPI and KOSDAQ)</span>
+          </label>
+        </fieldset>
+
+        <fieldset>
           <legend>Sniper setups</legend>
           <label>
             Max weeks above weekly 9 EMA

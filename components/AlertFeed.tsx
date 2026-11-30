@@ -4,6 +4,7 @@ import { useState } from 'react';
 import type { Alert, AlertKind } from '@/lib/types';
 import CapBadge from './CapBadge';
 import TierBadge from './TierBadge';
+import { Crosshair } from './Crosshair';
 import { takeProfit } from '@/lib/sizing';
 import { KIND_LABEL, kstDay, kstTime, krw, num } from './format';
 
@@ -87,6 +88,11 @@ export default function AlertFeed(props: {
               {a.source === 'watch' && (
                 <span className="wl" title="From your watchlist (not a D+W setup)">
                   WL
+                </span>
+              )}
+              {a.source === 'snipe' && (
+                <span className="wl sn" title="From your sniper watchlist (not a sniper setup)">
+                  <Crosshair size={10} /> WL
                 </span>
               )}
               <span className="alert-name">{a.name}</span>

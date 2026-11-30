@@ -9,8 +9,8 @@ export type Alert = {
   market_cap: number | null;
   tier: number | null;
   score: number | null;
-  /** 'setup' = D+W setup, 'watch' = watchlist only */
-  source: 'setup' | 'watch' | null;
+  /** 'setup' = D+W setup, 'watch' = watchlist only, 'snipe' = sniper watchlist only */
+  source: 'setup' | 'watch' | 'snipe' | null;
   kind: AlertKind;
   tf: string;
   bar_time: string;
@@ -42,6 +42,8 @@ export type Candidate = {
   tier: number | null;
   score: number | null;
   watch: boolean;
+  /** on the sniper watchlist */
+  snipe: boolean;
   /** passes the D+W filter (tier + cap) -> can alert */
   eligible: boolean;
   /** liquid D+W confluence before the tier/cap filter */

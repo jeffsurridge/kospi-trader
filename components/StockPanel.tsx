@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { Settings } from '@/lib/settings';
 import { sectorLabel } from '@/lib/sectorEn';
 import { sizePosition } from '@/lib/sizing';
+import { feesOf } from '@/lib/positions';
 import { isMarketHours } from '@/lib/kst';
 import type { Fundamentals, Position, Quote, StockDetail } from '@/lib/types';
 import CapBadge from './CapBadge';
@@ -156,7 +157,7 @@ export default function StockPanel(props: {
   return (
     <div className="panel-grid">
       {props.positions.map((p) => (
-        <PositionCard key={p.id} p={p} live={live} onChange={props.onPositionsChange} />
+        <PositionCard key={p.id} p={p} live={live} fees={feesOf(s)} onChange={props.onPositionsChange} />
       ))}
 
       <div className="card">
