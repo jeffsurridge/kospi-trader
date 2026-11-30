@@ -17,6 +17,22 @@ import {
 } from 'lightweight-charts';
 import { weekStart } from '@/lib/indicators';
 import { breakEven, feesOf, type Fees } from '@/lib/positions';
+import { tickSize } from '@/lib/sizing';
+import { DRAW_COLORS, DrawingsPrimitive, type DrawKind, type Drawing, type Pt } from './drawings';
+
+type Tool = 'select' | DrawKind;
+
+const TOOL_ICONS: { tool: Tool; title: string; icon: React.ReactNode }[] = [
+  { tool: 'select', title: 'Select (click a drawing, then Delete to remove it)', icon: <path d="M5 3l13 8-6 1.5L9 19z" /> },
+  { tool: 'hline', title: 'Horizontal line', icon: <path d="M3 12h18M7 12h0" /> },
+  { tool: 'trend', title: 'Trend line (2 clicks)', icon: <><path d="M5 19L19 5" /><circle cx="5" cy="19" r="2" /><circle cx="19" cy="5" r="2" /></> },
+  { tool: 'rect', title: 'Rectangle / zone (2 clicks)', icon: <rect x="4" y="7" width="16" height="10" rx="1" /> },
+];
+const svg = (children: React.ReactNode) => (
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+    {children}
+  </svg>
+);
 import { chartTime, kstDate } from '@/lib/kst';
 import type { Position, Quote, Tf } from '@/lib/types';
 
@@ -134,6 +150,135 @@ export default function Chart(props: {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // ---- drawings (saved per stock, shown on every timeframe)
+  const prim = useRef<DrawingsPrimitive | null>(null);
+  const [drawings, setDrawings] = useState<Drawing[]>([]);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
+  const [tool, setToolState] = useState<Tool>('select');
+  const [color, setColor] = useState(DRAW_COLORS[0]);
+  /** first click of a two-click drawing */
+  const pending = useRef<Pt | null>(null);
+  const live = useRef({ tool, color, drawings, code: props.code });
+  live.current = { tool, color, drawings, code: props.code };
+
+  const setTool = (t: Tool) => {
+    pending.current = null;
+    if (prim.current) {
+      prim.current.preview = null;
+      prim.current.update();
+    }
+    setToolState(t);
+    if (t !== 'select') setSelectedId(null);
+  };
+
+  useEffect(() => {
+    let off = false;
+    setDrawings([]);
+    setSelectedId(null);
+    fetch(`/api/drawings?code=${props.code}`)
+      .then((r) => r.json())
+      .then((r) => !off && setDrawings(r.drawings ?? []))
+      .catch(() => {});
+    return () => {
+      off = true;
+    };
+  }, [props.code]);
+
+  useEffect(() => {
+    const p = prim.current;
+    if (!p) return;
+    p.drawings = drawings;
+    p.selectedId = selectedId;
+    p.update();
+  }, [drawings, selectedId, loadedTick]);
+
+  const saveDrawing = async (kind: DrawKind, points: Pt[]) => {
+    const code = live.current.code;
+    const r = await fetch('/api/drawings', {
+      method: 'POST',
+      body: JSON.stringify({ code, kind, points, color: live.current.color }),
+    }).then((r) => r.json());
+    if (r.drawing && live.current.code === code) setDrawings((d) => [...d, r.drawing]);
+  };
+
+  const deleteDrawing = async (id: number) => {
+    setDrawings((d) => d.filter((x) => x.id !== id));
+    setSelectedId(null);
+    await fetch(`/api/drawings?id=${id}`, { method: 'DELETE' });
+  };
+
+  const clearDrawings = async () => {
+    if (!drawings.length || !confirm(`Delete all ${drawings.length} drawings on ${props.code}?`)) return;
+    setDrawings([]);
+    setSelectedId(null);
+    await fetch(`/api/drawings?code=${props.code}&all=1`, { method: 'DELETE' });
+  };
+
+  const pickColor = (c: string) => {
+    setColor(c);
+    if (selectedId == null) return;
+    setDrawings((d) => d.map((x) => (x.id === selectedId ? { ...x, color: c } : x)));
+    fetch('/api/drawings', { method: 'PATCH', body: JSON.stringify({ id: selectedId, color: c }) });
+  };
+
+  /** Chart click (subscribed once per chart; reads the latest state through refs). */
+  const onChartClick = useRef<(x: number, y: number) => void>(() => {});
+  onChartClick.current = (x, y) => {
+    const p = prim.current;
+    if (!p) return;
+    const t = live.current.tool;
+    if (t === 'select') {
+      setSelectedId(p.pick(x, y)?.id ?? null);
+      return;
+    }
+    const pt = p.toPoint(x, y);
+    if (!pt) return;
+    if (t === 'hline') {
+      pt.p = Math.round(pt.p / tickSize(pt.p)) * tickSize(pt.p);
+      saveDrawing('hline', [pt]);
+      setTool('select');
+      return;
+    }
+    if (!pending.current) {
+      pending.current = pt;
+      p.preview = { id: -1, kind: t, points: [pt, pt], color: live.current.color };
+      p.update();
+      return;
+    }
+    saveDrawing(t, [pending.current, pt]);
+    setTool('select');
+  };
+
+  /** Mouse move: preview the drawing being made. */
+  const onChartMove = useRef<(x: number | null, y: number | null) => void>(() => {});
+  onChartMove.current = (x, y) => {
+    const p = prim.current;
+    const t = live.current.tool;
+    if (!p || t === 'select') return;
+    const pt = x != null && y != null ? p.toPoint(x, y) : null;
+    if (t === 'hline') p.preview = pt ? { id: -1, kind: 'hline', points: [pt], color: live.current.color } : null;
+    else if (pending.current && pt) p.preview = { id: -1, kind: t, points: [pending.current, pt], color: live.current.color };
+    p.update();
+  };
+
+  // Esc cancels / deselects; Delete or Backspace removes the selected drawing.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.isContentEditable)) return;
+      if (e.key === 'Escape') {
+        setTool('select');
+        setSelectedId(null);
+      } else if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId != null) {
+        e.preventDefault();
+        deleteDrawing(selectedId);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedId]);
+
   useEffect(() => {
     if (!el.current) return;
     const intraday = props.tf !== 'D' && props.tf !== 'W';
@@ -171,6 +316,40 @@ export default function Chart(props: {
     const s200 = chart.addSeries(LineSeries, { ...lineOpts, color: '#e5e7eb', lineWidth: 2, lineStyle: LineStyle.Dotted });
     candles.current = c;
     chartRef.current = chart;
+
+    const drawLayer = new DrawingsPrimitive();
+    drawLayer.drawings = live.current.drawings;
+    c.attachPrimitive(drawLayer);
+    prim.current = drawLayer;
+
+    // Clicks straight from the DOM (the chart's own click event can lag the cursor and drops a quick
+    // second click as a double-click). A press that moves more than a few px is a pan, not a click.
+    const node = el.current;
+    const toPane = (e: MouseEvent) => {
+      const r = node.getBoundingClientRect();
+      const x = e.clientX - r.left;
+      const y = e.clientY - r.top;
+      return x >= 0 && y >= 0 && x <= chart.timeScale().width() && y <= chart.paneSize(0).height ? { x, y } : null;
+    };
+    let down: { x: number; y: number } | null = null;
+    const onDown = (e: MouseEvent) => {
+      down = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
+    };
+    const onUp = (e: MouseEvent) => {
+      if (!down || Math.hypot(e.clientX - down.x, e.clientY - down.y) > 4) return;
+      down = null;
+      const p = toPane(e);
+      if (p) onChartClick.current(p.x, p.y);
+    };
+    const onMove = (e: MouseEvent) => {
+      const p = toPane(e);
+      onChartMove.current(p?.x ?? null, p?.y ?? null);
+    };
+    const onLeave = () => onChartMove.current(null, null);
+    node.addEventListener('mousedown', onDown, true);
+    node.addEventListener('mouseup', onUp, true);
+    node.addEventListener('mousemove', onMove, true);
+    node.addEventListener('mouseleave', onLeave);
 
     // O/H/L/C readout: the candle under the cursor, else the latest one.
     const volumes = new Map<string | number, number>();
@@ -217,6 +396,7 @@ export default function Chart(props: {
         s200.setData(r.sma200 ?? []);
         lastBar.current = bars.at(-1) ?? null;
         barTimes.current = bars.map((b) => b.time);
+        drawLayer.setBars(barTimes.current, props.tf);
         volumes.clear();
         indexByTime.clear();
         bars.forEach((b, i) => {
@@ -248,6 +428,12 @@ export default function Chart(props: {
       chartRef.current = null;
       barTimes.current = [];
       overlays.current = null;
+      prim.current = null;
+      pending.current = null;
+      node.removeEventListener('mousedown', onDown, true);
+      node.removeEventListener('mouseup', onUp, true);
+      node.removeEventListener('mousemove', onMove, true);
+      node.removeEventListener('mouseleave', onLeave);
       chart.remove();
     };
   }, [props.code, props.tf]);
@@ -351,9 +537,38 @@ export default function Chart(props: {
   }, [props.livePrice, props.tf, props.quote]);
 
   return (
-    <div className="chart-box">
+    <div className={`chart-box ${tool !== 'select' ? 'drawing' : ''}`}>
       <div ref={el} className="chart" />
       <div ref={ohlcBox} className="chart-ohlc mono" />
+      <div className="draw-tools">
+        {TOOL_ICONS.map((b) => (
+          <button key={b.tool} className={tool === b.tool ? 'active' : ''} title={b.title} onClick={() => setTool(b.tool)}>
+            {svg(b.icon)}
+          </button>
+        ))}
+        <span className="draw-sep" />
+        {DRAW_COLORS.map((c) => (
+          <button
+            key={c}
+            className={`swatch ${color === c ? 'active' : ''}`}
+            title={selectedId != null ? 'Recolour the selected drawing' : 'Colour for new drawings'}
+            onClick={() => pickColor(c)}
+          >
+            <span style={{ background: c }} />
+          </button>
+        ))}
+        <span className="draw-sep" />
+        <button
+          title="Delete the selected drawing (Delete key)"
+          disabled={selectedId == null}
+          onClick={() => selectedId != null && deleteDrawing(selectedId)}
+        >
+          {svg(<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13" />)}
+        </button>
+        <button title="Clear all drawings on this stock" disabled={!drawings.length} onClick={clearDrawings}>
+          {svg(<path d="M6 6l12 12M18 6L6 18" />)}
+        </button>
+      </div>
       {loading && <div className="chart-overlay muted">Loading…</div>}
       {error && <div className="chart-overlay down">{error}</div>}
     </div>
