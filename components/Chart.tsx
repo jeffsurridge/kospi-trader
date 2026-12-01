@@ -9,6 +9,7 @@ import {
   HistogramSeries,
   LineSeries,
   LineStyle,
+  PriceScaleMode,
   createChart,
   type IChartApi,
   type IPriceLine,
@@ -72,6 +73,8 @@ function futureTimes(last: string | number, tf: string, n: number): (string | nu
   }
   return out;
 }
+
+const LOG_PREF = 'kospi-trader:log-scale';
 
 const UP = '#22c55e';
 const DOWN = '#ef4444';
@@ -156,10 +159,23 @@ export default function Chart(props: {
   const [loadedTick, setLoadedTick] = useState(0);
   /** completed daily ATR by date (for the daily SL/TP lines) */
   const [dailyAtr, setDailyAtr] = useState<{ t: string; atr: number }[]>([]);
-  /** extra prices the price scale should fit (the daily SL/TP) */
-  const fitPrices = useRef<number[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+
+  // ---- log price scale (remembered across reloads, applies to every stock and timeframe)
+  const [logScale, setLogScale] = useState(false);
+  useEffect(() => {
+    try {
+      setLogScale(localStorage.getItem(LOG_PREF) === 'on');
+    } catch {}
+  }, []);
+  const toggleLog = () =>
+    setLogScale((v) => {
+      try {
+        localStorage.setItem(LOG_PREF, v ? 'off' : 'on');
+      } catch {}
+      return !v;
+    });
 
   // ---- drawings (saved per stock, shown on every timeframe)
   const prim = useRef<DrawingsPrimitive | null>(null);
@@ -306,7 +322,8 @@ export default function Chart(props: {
         vertLines: { color: 'rgba(140,150,170,0.08)' },
         horzLines: { color: 'rgba(140,150,170,0.08)' },
       },
-      rightPriceScale: { borderVisible: false },
+      // candles use the top ~80%, volume sits in the bottom strip below them
+      rightPriceScale: { borderVisible: false, scaleMargins: { top: 0.06, bottom: 0.2 } },
       timeScale: { borderVisible: false, timeVisible: intraday, secondsVisible: false, rightOffset: 4 },
       crosshair: { mode: CrosshairMode.Normal },
     });
@@ -324,7 +341,6 @@ export default function Chart(props: {
     const e9 = chart.addSeries(LineSeries, { ...lineOpts, color: '#f5b942', lineWidth: 2 });
     const e20 = chart.addSeries(LineSeries, { ...lineOpts, color: '#4aa8ff', lineWidth: 1 });
     const e50 = chart.addSeries(LineSeries, { ...lineOpts, color: '#b07cff', lineWidth: 1 });
-    const s200 = chart.addSeries(LineSeries, { ...lineOpts, color: '#e5e7eb', lineWidth: 2, lineStyle: LineStyle.Dotted });
     candles.current = c;
     chartRef.current = chart;
 
@@ -404,7 +420,6 @@ export default function Chart(props: {
         e9.setData(r.ema9);
         e20.setData(r.ema20);
         e50.setData(r.ema50);
-        s200.setData(r.sma200 ?? []);
         lastBar.current = bars.at(-1) ?? null;
         barTimes.current = bars.map((b) => b.time);
         drawLayer.setBars(barTimes.current, props.tf);
@@ -448,6 +463,13 @@ export default function Chart(props: {
       chart.remove();
     };
   }, [props.code, props.tf]);
+
+  // Log or normal price scale (re-applied when the chart is rebuilt for a new stock / timeframe).
+  useEffect(() => {
+    chartRef.current
+      ?.priceScale('right')
+      .applyOptions({ mode: logScale ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal });
+  }, [logScale, props.code, props.tf]);
 
   // Daily ATR history, so a position's daily stop uses the ATR of the last full day before it was opened.
   const period = props.atrPeriod ?? 14;
@@ -536,8 +558,8 @@ export default function Chart(props: {
           topFillColor2: reward ? fill : 'transparent',
           bottomFillColor1: reward ? 'transparent' : fill,
           bottomFillColor2: reward ? 'transparent' : fill,
-          // On 1m the stop/target are far outside a few minutes' range; fitting them would flatten the candles.
-          ...(props.tf === '1' ? { autoscaleInfoProvider: () => null } : {}),
+          // The price scale fits the candles only; a far-off stop/target would flatten them (zoom out to see it).
+          autoscaleInfoProvider: () => null,
         });
         series.setData(spans[pos].map((t) => ({ time: t as Time, value: price })));
         series.setSeriesOrder(0); // behind the candles
@@ -557,24 +579,6 @@ export default function Chart(props: {
         line(d.target, '#2dd4bf', 'D-TP', LineStyle.LargeDashed);
       }
     });
-    // Price lines don't widen the price scale, so fit the daily levels in explicitly (not on 1m,
-    // where they'd flatten the candles).
-    fitPrices.current = props.tf === '1' ? [] : daily.flatMap((d) => (d ? [d.stop, d.target] : []));
-    c.applyOptions({
-      autoscaleInfoProvider: (orig: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
-        const r = orig();
-        const extra = fitPrices.current;
-        if (!r || !extra.length) return r;
-        return {
-          ...r,
-          priceRange: {
-            minValue: Math.min(r.priceRange.minValue, ...extra),
-            maxValue: Math.max(r.priceRange.maxValue, ...extra),
-          },
-        };
-      },
-    });
-
     // First time zones appear on this chart: scroll so the whole box is in view (keeps the zoom).
     if (zones.length && !(prev && prev.chart === chart && prev.zones.length)) {
       const ts = chart.timeScale();
@@ -633,6 +637,14 @@ export default function Chart(props: {
         </button>
         <button title="Clear all drawings on this stock" disabled={!drawings.length} onClick={clearDrawings}>
           {svg(<path d="M6 6l12 12M18 6L6 18" />)}
+        </button>
+        <span className="draw-sep" />
+        <button
+          className={`log-btn ${logScale ? 'active' : ''}`}
+          title={logScale ? 'Log price scale (click for normal)' : 'Normal price scale (click for log)'}
+          onClick={toggleLog}
+        >
+          LOG
         </button>
       </div>
       {loading && <div className="chart-overlay muted">Loading…</div>}
