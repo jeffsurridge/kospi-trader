@@ -1,5 +1,6 @@
 import { q } from '@/lib/db';
 import { isCode } from '@/lib/queries';
+import { priceRange } from '@/lib/priceRange';
 import { getSettings } from '@/lib/settings';
 import { evaluateDailyWeekly } from '@/lib/strategy';
 import { loadDaily, syncDaily } from '@/lib/store';
@@ -12,7 +13,9 @@ export async function GET(req: Request) {
   if (!isCode(code)) return Response.json({ error: 'bad code' }, { status: 400 });
   const s = await getSettings();
   await syncDaily(code, { onlyIfStale: true }).catch(() => {});
-  const daily = evaluateDailyWeekly(await loadDaily(code), s.atrPeriod);
+  const bars = await loadDaily(code);
+  const daily = evaluateDailyWeekly(bars, s.atrPeriod);
+  const range = await priceRange(code, bars);
   const [row] = await q(
     `select st.name, st.name_en, st.market, st.market_cap, (w.code is not null) as watch, (sw.code is not null) as snipe, coalesce(su.intraday, '{}'::jsonb) as intraday,
             q.price, q.change_pct, q.high, q.low, q.volume, q.value, q.updated_at
@@ -24,5 +27,5 @@ export async function GET(req: Request) {
      left join quotes q on q.code = c.code`,
     [code],
   );
-  return Response.json({ ...row, code, daily });
+  return Response.json({ ...row, code, daily, range });
 }

@@ -126,7 +126,12 @@ export type StockDetail = {
   price: number | null;
   change_pct: number | null;
   daily: DailyEval | null;
+  range?: PriceRange;
 };
+
+/** A price and the day (or month, YYYY-MM, for the all-time high) it was set. */
+export type PricePoint = { price: number; date: string };
+export type PriceRange = { high52: PricePoint | null; low52: PricePoint | null; ath: PricePoint | null };
 
 export type Tf = '1' | '5' | '10' | '60' | '240' | 'D' | 'W';
 

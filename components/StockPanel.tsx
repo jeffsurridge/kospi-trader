@@ -9,7 +9,7 @@ import { isMarketHours, kstDate } from '@/lib/kst';
 import { atr } from '@/lib/indicators';
 
 const BASIS_PREF = 'kospi-trader:stop-basis';
-import type { Fundamentals, Position, Quote, StockDetail } from '@/lib/types';
+import type { Fundamentals, Position, PricePoint, PriceRange, Quote, StockDetail } from '@/lib/types';
 import CapBadge from './CapBadge';
 import FundamentalsCard, { type FundState } from './FundamentalsCard';
 import NewsCard from './NewsCard';
@@ -211,6 +211,8 @@ export default function StockPanel(props: {
           </a>
         </div>
 
+        <RangeStats range={d?.range} live={live} />
+
         <h4>Checklist</h4>
         <ul className="checks">
           <Check ok={!!daily?.weeklyOk} label="Weekly close above 9 EMA" detail={daily ? `${num(daily.wClose)} vs ${num(daily.wEma9)}` : '—'} />
@@ -350,6 +352,37 @@ export default function StockPanel(props: {
 
       <FundamentalsCard f={props.fund} state={props.fundState} onRefresh={props.onRefreshFund} />
       <NewsCard code={code} />
+    </div>
+  );
+}
+
+/** 52-week high / low and all-time high, each with how far the live price is from it. */
+function RangeStats({ range, live }: { range?: PriceRange; live: number | null }) {
+  if (!range) return null;
+  // the live price can set a new high or low before the stored bars catch up
+  const top = (p: PricePoint | null) => (p && live != null && live > p.price ? { price: live, date: 'today' } : p);
+  const bottom = (p: PricePoint | null) => (p && live != null && live < p.price ? { price: live, date: 'today' } : p);
+  const items: [string, PricePoint | null][] = [
+    ['52W high', top(range.high52)],
+    ['52W low', bottom(range.low52)],
+    ['All-time high', top(range.ath)],
+  ];
+  return (
+    <div className="range-stats">
+      {items.map(([label, p]) => {
+        const off = p && live ? ((live - p.price) / p.price) * 100 : null;
+        const at = off != null && Math.abs(off) < 0.005;
+        const isLow = label === '52W low';
+        return (
+          <div key={label} className="range-stat" title={p ? `Set ${p.date}` : undefined}>
+            <span className="muted small">{label}</span>
+            <span className="mono">{num(p?.price)}</span>
+            <span className={`mono small ${at ? (isLow ? 'down' : 'up') : 'muted'}`}>
+              {off == null ? '—' : at ? (isLow ? 'at low' : 'at high') : `${off > 0 ? '+' : ''}${off.toFixed(1)}%`}
+            </span>
+          </div>
+        );
+      })}
     </div>
   );
 }
