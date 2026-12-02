@@ -512,11 +512,6 @@ a {
 .l50::before {
   background: #b07cff;
 }
-.l200::before {
-  background: none;
-  border-top: 2px dotted #e5e7eb;
-  height: 0;
-}
 .chart-box {
   position: relative;
   height: 440px;
@@ -563,6 +558,26 @@ a {
 }
 .draw-tools .swatch.active span {
   box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px currentColor;
+}
+/* 52W high / low / ATH strip in the stock card */
+.range-stats {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+  margin-top: 12px;
+}
+.range-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.draw-tools .log-btn {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
 }
 .draw-sep {
   height: 1px;

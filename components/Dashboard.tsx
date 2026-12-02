@@ -418,7 +418,6 @@ export default function Dashboard() {
                     <span className="l9">EMA 9</span>
                     <span className="l20">EMA 20</span>
                     <span className="l50">EMA 50</span>
-                    <span className="l200">SMA 200</span>
                   </div>
                 </div>
                 <Chart

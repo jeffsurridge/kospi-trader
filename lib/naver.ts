@@ -68,9 +68,18 @@ export async function fetchStockBasic(code: string) {
 const chartPath = (code: string) => (code === 'KOSPI' || code === 'KOSDAQ' ? `index/${code}` : `item/${code}`);
 
 export async function fetchDailyBars(code: string, fromYmd: string): Promise<Bar[]> {
+  return fetchChartBars(code, 'day', fromYmd);
+}
+
+/** Monthly bars (t = first of the month). Naver serves the full listed history, back to 1990. */
+export async function fetchMonthlyBars(code: string, fromYmd = '1980-01-01'): Promise<Bar[]> {
+  return fetchChartBars(code, 'month', fromYmd);
+}
+
+async function fetchChartBars(code: string, period: 'day' | 'month', fromYmd: string): Promise<Bar[]> {
   const to = compact(kstDate());
   const d = await getJson<any[]>(
-    `https://api.stock.naver.com/chart/domestic/${chartPath(code)}/day?startDateTime=${compact(fromYmd)}0000&endDateTime=${to}2359`,
+    `https://api.stock.naver.com/chart/domestic/${chartPath(code)}/${period}?startDateTime=${compact(fromYmd)}0000&endDateTime=${to}2359`,
   );
   return (d ?? [])
     .map((r) => {
